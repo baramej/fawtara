@@ -20,6 +20,17 @@ services:
       timeout: 5s
       retries: 5
 
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: fawtara-pgadmin
+    environment:
+      PGADMIN_DEFAULT_EMAIL: admin@baramej.om
+      PGADMIN_DEFAULT_PASSWORD: admin123
+    ports:
+      - "5050:80"
+    depends_on:
+      - postgres
+
   # ── Kafka (single broker now on local dev) ─────────────
   kafka:
     image: apache/kafka:3.7.0
