@@ -87,6 +87,54 @@
 			<scope>test</scope>
 		</dependency>
 
+		<!-- phive-rules — Oman PINT-OM Schematron validation -->
+		<!-- pulls in ph-schematron automatically -->
+		<dependency>
+			<groupId>com.helger.phive.rules</groupId>
+			<artifactId>phive-rules-peppol</artifactId>
+			<version>4.3.8</version>
+		</dependency>
+
+		<!-- Apache Santuario — XMLDSig signing -->
+		<dependency>
+			<groupId>org.apache.santuario</groupId>
+			<artifactId>xmlsec</artifactId>
+			<version>4.0.2</version>
+		</dependency>
+
+		<!-- ZXing — QR code generation -->
+		<dependency>
+			<groupId>com.google.zxing</groupId>
+			<artifactId>core</artifactId>
+			<version>3.5.3</version>
+		</dependency>
+		<dependency>
+			<groupId>com.google.zxing</groupId>
+			<artifactId>javase</artifactId>
+			<version>3.5.3</version>
+		</dependency>
+
+		<!-- Bouncy Castle — cryptography provider -->
+		<dependency>
+			<groupId>org.bouncycastle</groupId>
+			<artifactId>bcpkix-jdk18on</artifactId>
+			<version>1.78.1</version>
+		</dependency>
+
+		<!-- ph-ubl21 — UBL 2.1 Java classes from official XSD schemas -->
+		<dependency>
+			<groupId>com.helger.ubl</groupId>
+			<artifactId>ph-ubl21</artifactId>
+			<version>8.0.3</version>
+		</dependency>
+		<dependency>
+			<groupId>com.helger.commons</groupId>
+			<artifactId>ph-datetime</artifactId>
+			<version>12.1.0</version>
+		</dependency>
+
+
+
 	</dependencies>
 
 	<build>

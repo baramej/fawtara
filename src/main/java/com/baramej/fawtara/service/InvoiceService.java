@@ -25,7 +25,7 @@ public class InvoiceService {
     private final InvoiceLineRepository invoiceLineRepository;
     private final InvoiceVatBreakdownRepository vatBreakdownRepository;
     private final InvoiceCalculationService calculationService;
-    private final KafkaTemplate<String, Object> kafkaTemplate;
+    private final KafkaTemplate<String, String> kafkaTemplate;
 
     /**
      * Accept an invoice from C1.
