@@ -4,9 +4,9 @@ spring:
 
   # ── Database Connection ────
   datasource:
-    url: jdbc:postgresql://localhost:5432/fawtara
-    username: fawtara
-    password: fawtara123
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/fawtara}
+    username: ${DB_USERNAME:fawtara}
+    password: ${DB_PASSWORD:fawtara123}
     driver-class-name: org.postgresql.Driver
 
   # ── JPA / Hibernate ───
@@ -18,7 +18,6 @@ spring:
       hibernate:
         format_sql: true
 
-
   # ── Flyway (database migrations) ─────
   flyway:
     enabled: true
@@ -27,10 +26,30 @@ spring:
 
   # ── Kafka ───
   kafka:
-    bootstrap-servers: localhost:9092
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+
+fawtara:
+  signing:
+    keystore-path: ${SIGNING_KEYSTORE_PATH:classpath:signing-keystore.p12}
+    keystore-password: ${SIGNING_KEYSTORE_PASSWORD:fawtara2026}
+    key-alias: ${SIGNING_KEY_ALIAS:fawtara-signing}
+    key-password: ${SIGNING_KEY_PASSWORD:fawtara2026}
+    keystore-type: ${SIGNING_KEYSTORE_TYPE:PKCS12}
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
+    access-key: ${MINIO_ACCESS_KEY:fawtara}
+    secret-key: ${MINIO_SECRET_KEY:fawtara2026}
+    bucket-xml: ${MINIO_BUCKET_XML:fawtara-invoices}
+    bucket-qr: ${MINIO_BUCKET_QR:fawtara-qr}
+  odoo:
+      url: ${ODOO_URL:http://localhost:8019}
+      database: ${ODOO_DB:fawtaratest}
+      username: ${ODOO_USERNAME:admin}
+      password: ${ODOO_PASSWORD:admin}
+      enabled: ${ODOO_ENABLED:true}
 
 server:
   port: 8081

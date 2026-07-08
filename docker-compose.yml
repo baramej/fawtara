@@ -20,6 +20,24 @@ services:
       timeout: 5s
       retries: 5
 
+  minio:
+    image: minio/minio:latest
+    container_name: fawtara-minio
+    environment:
+      MINIO_ROOT_USER: fawtara
+      MINIO_ROOT_PASSWORD: fawtara2026
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # MinIO Console UI
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: [ "CMD", "mc", "ready", "local" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   pgadmin:
     image: dpage/pgadmin4:latest
     container_name: fawtara-pgadmin
@@ -62,4 +80,5 @@ services:
         - kafka
 
 volumes:
+  minio_data:
   postgres-data:

@@ -1,0 +1,78 @@
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: fawtara-postgres
+    environment:
+      POSTGRES_DB: fawtara
+      POSTGRES_USER: fawtara
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fawtara"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  kafka:
+    image: apache/kafka:3.7.0
+    container_name: fawtara-kafka
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092,PLAINTEXT_INTERNAL://0.0.0.0:29092,CONTROLLER://0.0.0.0:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://${SERVER_IP}:9092,PLAINTEXT_INTERNAL://kafka:29092
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT_INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+      CLUSTER_ID: fawtara-prod-cluster-001
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    ports:
+      - "9092:9092"
+    restart: unless-stopped
+
+  fawtara:
+    image: baramej/fawtara:latest
+    container_name: fawtara-app
+    environment:
+      # Database
+      DB_URL: jdbc:postgresql://postgres:5432/fawtara
+      DB_USERNAME: fawtara
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      # Kafka — connect to internal Docker network
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Signing
+      SIGNING_KEYSTORE_PATH: file:/app/signing-keystore.p12
+      SIGNING_KEYSTORE_PASSWORD: ${SIGNING_KEYSTORE_PASSWORD}
+      SIGNING_KEY_ALIAS: fawtara-signing
+      SIGNING_KEY_PASSWORD: ${SIGNING_KEY_PASSWORD}
+      SIGNING_KEYSTORE_TYPE: PKCS12
+      # Spring
+      SERVER_PORT: 8081
+      SPRING_PROFILES_ACTIVE: prod
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_started
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8081/actuator/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+
+volumes:
+  postgres_data:
+  kafka_data:

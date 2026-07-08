@@ -5,6 +5,7 @@ import com.baramej.fawtara.entity.InvoiceLine;
 import com.baramej.fawtara.entity.InvoiceVatBreakdown;
 import com.baramej.fawtara.processor.stage.*;
 import com.baramej.fawtara.repository.*;
+import com.baramej.fawtara.storage.MinioService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -51,9 +52,11 @@ public class InvoiceProcessorService {
     private final XmlSigningStage xmlSigningStage;
     private final QrCodeStage qrCodeStage;
     private final MockOtaStage mockOtaStage;
+    private final MinioService minioService;
+
 
     @Transactional
-    public void process(String invoiceUuid) {
+    public void process(String invoiceUuid) throws Exception {
 
         log.info("Starting processing pipeline — uuid: {}", invoiceUuid);
 
@@ -156,14 +159,32 @@ public class InvoiceProcessorService {
             return;
         }
 
-        //  Stage 9  Mark cleared ─
+        // ── Stage 9 — Mark cleared ─────────────────────────────────
+
+// Upload signed XML to MinIO
+        String xmlKey = minioService.uploadSignedXml(
+                invoice.getCompanyVatin(),
+                invoiceUuid,
+                ctx.getSignedXml());
+
+// Upload QR code to MinIO
+        String qrKey = minioService.uploadQrCode(
+                invoice.getCompanyVatin(),
+                invoiceUuid,
+                ctx.getQrCodeBase64());
+
         invoice.setStatus("CLEARED");
         invoice.setClearanceId(ctx.getClearanceId());
-        invoice.setMinioXmlKey("pending/xml/" + invoice.getInvoiceUuid() + ".xml");
+        invoice.setMinioXmlKey(xmlKey);
+        invoice.setMinioQrKey(qrKey);
         invoiceRepository.save(invoice);
 
-        log.info("Invoice CLEARED  uuid: {}, clearanceId: {}",
-                invoiceUuid, ctx.getClearanceId());
+        log.info("Invoice CLEARED — uuid: {}, clearanceId: {}, " +
+                        "xmlKey: {}, qrKey: {}",
+                invoiceUuid,
+                ctx.getClearanceId(),
+                xmlKey,
+                qrKey);
 
         //  Stage 10  Publish cleared event
         kafkaTemplate.send(
