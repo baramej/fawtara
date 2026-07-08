@@ -121,6 +121,10 @@ public class InvoiceService {
                             ? request.getBuyerAddress().getPostCode() : null)
                     .buyerAddressLine1(request.getBuyerAddress() != null
                             ? request.getBuyerAddress().getAddressLine1() : null)
+                    .buyerAddressLine2(request.getBuyerAddress() != null
+                            ? request.getBuyerAddress().getAddressLine2() : null)
+                    .buyerAddressLine3(request.getBuyerAddress() != null
+                            ? request.getBuyerAddress().getAddressLine3() : null)
                     .buyerContactName(request.getBuyerContactName())
                     .buyerContactPhone(request.getBuyerContactPhone())
                     .buyerContactEmail(request.getBuyerContactEmail())

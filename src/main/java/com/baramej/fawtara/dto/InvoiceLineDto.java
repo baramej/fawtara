@@ -119,6 +119,19 @@ public class InvoiceLineDto {
      * Seller's own internal item code.
      */
     private String sellerItemId;
+    /**
+     * BTOM-034 — Service Type classification code.
+     * MANDATORY for services when not simplified/exempt.
+     * Must be a valid code from CL-12-OM (e.g. '72000000' for IT services).
+     */
+    private String serviceTypeCode;
+
+    /**
+     * BTOM-033 — Industrial Classification Code (ISIC).
+     * MANDATORY for goods/services when not simplified/exempt.
+     * Must be a valid 6-digit code from CL-08-OM-ISIC (e.g. '620101' for computer programming).
+     */
+    private String isicCode;
 
     /**
      * IBT-132 — Referenced purchase order line reference. Optional.

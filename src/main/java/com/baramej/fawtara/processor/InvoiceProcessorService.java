@@ -79,7 +79,7 @@ public class InvoiceProcessorService {
                 lines.size(),
                 invoice.getInvoiceTypeCode());
 
-        // ── Build context ──────────────────────────────────────────
+        //  Build context
         ProcessingContext ctx = ProcessingContext.builder()
                 .invoice(invoice)
                 .lines(lines)
@@ -87,7 +87,7 @@ public class InvoiceProcessorService {
                 .shouldContinue(true)
                 .build();
 
-        // ── Stage 2 — Business validation ─────────────────────────
+        //  Stage 2 — Business validation ─
         log.info("Stage 2 — Business validation — uuid: {}", invoiceUuid);
         businessValidationStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
@@ -95,7 +95,7 @@ public class InvoiceProcessorService {
             return;
         }
 
-        // ── Stage 3 — UUID v5 generation ──────────────────────────
+        //  Stage 3 — UUID v5 generation
         log.info("Stage 3 — UUID v5 generation — uuid: {}", invoiceUuid);
         uuidGenerationStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
@@ -107,32 +107,34 @@ public class InvoiceProcessorService {
         invoice.setInvoiceUuidV5(ctx.getInvoiceUuidV5());
         invoiceRepository.save(invoice);
 
-        // ── Stage 4 — Build UBL 2.1 XML ───────────────────────────
-        log.info("Stage 4 — UBL XML building — uuid: {}", invoiceUuid);
+        //  Stage 4  Build UBL 2.1 XML ─
+        log.info("Stage 4  UBL XML building  uuid: {}", invoiceUuid);
         xmlBuilderStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
             return;
         }
 
-        // ── Stage 5 — Schematron validation ───────────────────────
-        log.info("Stage 5 — Schematron validation — uuid: {}", invoiceUuid);
+        log.info("Debug xml:\n{}", ctx.getUnsignedXml());
+
+        //  Stage 5  Schematron validation ─
+        log.info("Stage 5  Schematron validation  uuid: {}", invoiceUuid);
         schematronStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
             return;
         }
 
-        // ── Stage 6 — XMLDSig signing ──────────────────────────────
-        log.info("Stage 6 — XMLDSig signing — uuid: {}", invoiceUuid);
+        //  Stage 6  XMLDSig signing
+        log.info("Stage 6  XMLDSig signing  uuid: {}", invoiceUuid);
         xmlSigningStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
             return;
         }
 
-        // ── Stage 7 — QR code generation ──────────────────────────
-        log.info("Stage 7 — QR code generation — uuid: {}", invoiceUuid);
+        //  Stage 7  QR code generation
+        log.info("Stage 7  QR code generation  uuid: {}", invoiceUuid);
         qrCodeStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
@@ -146,36 +148,36 @@ public class InvoiceProcessorService {
         invoice.setMinioQrKey("pending/qr/" + invoice.getInvoiceUuid() + ".png");
         invoiceRepository.save(invoice);
 
-        // ── Stage 8 — Mock OTA submission ─────────────────────────
-        log.info("Stage 8 — OTA submission — uuid: {}", invoiceUuid);
+        //  Stage 8  Mock OTA submission ─
+        log.info("Stage 8  OTA submission  uuid: {}", invoiceUuid);
         mockOtaStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
             return;
         }
 
-        // ── Stage 9 — Mark cleared ─────────────────────────────────
+        //  Stage 9  Mark cleared ─
         invoice.setStatus("CLEARED");
         invoice.setClearanceId(ctx.getClearanceId());
         invoice.setMinioXmlKey("pending/xml/" + invoice.getInvoiceUuid() + ".xml");
         invoiceRepository.save(invoice);
 
-        log.info("Invoice CLEARED — uuid: {}, clearanceId: {}",
+        log.info("Invoice CLEARED  uuid: {}, clearanceId: {}",
                 invoiceUuid, ctx.getClearanceId());
 
-        // ── Stage 10 — Publish cleared event ──────────────────────
+        //  Stage 10  Publish cleared event
         kafkaTemplate.send(
                 "invoices.processed",
                 invoice.getCompanyVatin(),
                 invoiceUuid
         );
 
-        log.info("Cleared event published to invoices.processed — uuid: {}",
+        log.info("Cleared event published to invoices.processed  uuid: {}",
                 invoiceUuid);
     }
 
     private void handleFailure(Invoice invoice, ProcessingContext ctx) {
-        log.error("Processing failed — uuid: {}, status: {}, reason: {}",
+        log.error("Processing failed  uuid: {}, status: {}, reason: {}",
                 invoice.getInvoiceUuid(),
                 ctx.getFailureStatus(),
                 ctx.getFailureReason());

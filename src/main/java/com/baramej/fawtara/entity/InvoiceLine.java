@@ -96,6 +96,14 @@ public class InvoiceLine {
     @Column(name = "seller_item_id")
     private String sellerItemId;
 
+    /** BTOM-034 — Service Type classification code (CL-12-OM) */
+    @Column(name = "service_type_code")
+    private String serviceTypeCode;
+
+    /** BTOM-033 — Industrial Classification Code / ISIC (CL-08-OM-ISIC) */
+    @Column(name = "isic_code")
+    private String isicCode;
+
     /** IBT-134 — Line period start date */
     @Column(name = "line_period_start_date")
     private LocalDate linePeriodStartDate;

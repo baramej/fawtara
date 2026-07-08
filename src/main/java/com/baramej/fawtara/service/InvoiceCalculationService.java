@@ -30,7 +30,7 @@ public class InvoiceCalculationService {
             // IBT-131 Line net amount = quantity × unit price
             BigDecimal lineNetAmount = dto.getQuantity()
                     .multiply(dto.getUnitPrice())
-                    .setScale(3, RoundingMode.HALF_UP);
+                    .setScale(2, RoundingMode.HALF_UP);
 
             // Calculate VAT amount for this line
             BigDecimal vatAmount = BigDecimal.ZERO;
@@ -38,7 +38,7 @@ public class InvoiceCalculationService {
                     && dto.getVatRate().compareTo(BigDecimal.ZERO) > 0) {
                 vatAmount = lineNetAmount
                         .multiply(dto.getVatRate())
-                        .divide(BigDecimal.valueOf(100), 3, RoundingMode.HALF_UP);
+                        .divide(BigDecimal.valueOf(100), 2, RoundingMode.HALF_UP);
             }
 
             // Use client-provided lineId or auto-assign
@@ -65,6 +65,8 @@ public class InvoiceCalculationService {
                     .itemDescription(dto.getItemDescription())
                     .itemType(dto.getItemType())
                     .sellerItemId(dto.getSellerItemId())
+                    .serviceTypeCode(dto.getServiceTypeCode())
+                    .isicCode(dto.getIsicCode())
                     .purchaseOrderLineRef(dto.getPurchaseOrderLineRef())
                     .build();
 
@@ -100,7 +102,7 @@ public class InvoiceCalculationService {
             BigDecimal taxableAmount = categoryLines.stream()
                     .map(InvoiceLine::getLineNetAmount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
-                    .setScale(3, RoundingMode.HALF_UP);
+                    .setScale(2, RoundingMode.HALF_UP);
 
             // IBT-117  Sum of VAT amounts for this category
             BigDecimal taxAmount = categoryLines.stream()
@@ -108,7 +110,7 @@ public class InvoiceCalculationService {
                             ? l.getVatAmount()
                             : BigDecimal.ZERO)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
-                    .setScale(3, RoundingMode.HALF_UP);
+                    .setScale(2, RoundingMode.HALF_UP);
 
             // Get VAT rate from first line in category
             BigDecimal vatRate = categoryLines.get(0).getVatRate();
@@ -139,23 +141,23 @@ public class InvoiceCalculationService {
         BigDecimal sumOfLines = lines.stream()
                 .map(InvoiceLine::getLineNetAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(3, RoundingMode.HALF_UP);
+                .setScale(2, RoundingMode.HALF_UP);
 
         // IBT-109  Invoice total without TAX
         // (sum of lines - allowances + charges)
         // For now: no doc-level allowances/charges imp imp **
         BigDecimal totalWithoutTax = sumOfLines
-                .setScale(3, RoundingMode.HALF_UP);
+                .setScale(2, RoundingMode.HALF_UP);
 
         // IBT-110 — Total TAX amount
         BigDecimal totalTax = vatBreakdown.stream()
                 .map(InvoiceVatBreakdown::getTaxAmount)
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
-                .setScale(3, RoundingMode.HALF_UP);
+                .setScale(2, RoundingMode.HALF_UP);
 
         // IBT-112 — Invoice total with TAX
         BigDecimal totalWithTax = totalWithoutTax.add(totalTax)
-                .setScale(3, RoundingMode.HALF_UP);
+                .setScale(2, RoundingMode.HALF_UP);
 
         // IBT-115 — Amount due for payment (same as total with tax
         // when no prepaid amounts)
