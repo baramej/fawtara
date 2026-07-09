@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 
@@ -200,6 +201,15 @@ public class MinioService {
         } catch (Exception e) {
             log.error("Failed to ensure bucket exists: {}",
                     bucketName, e);
+        }
+    }
+    public byte[] download(String objectKey, String bucket) throws Exception {
+        try (InputStream stream = minioClient.getObject(
+                GetObjectArgs.builder()
+                        .bucket(bucket)
+                        .object(objectKey)
+                        .build())) {
+            return stream.readAllBytes();
         }
     }
 }
