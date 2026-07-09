@@ -33,4 +33,7 @@ public class PrecedingInvoiceDto {
      * BTOM-031 — Preceding invoice UUID. Optional.
      */
     private String precedingInvoiceUuid;
+    private String creditNoteReasonCode;
+
+
 }

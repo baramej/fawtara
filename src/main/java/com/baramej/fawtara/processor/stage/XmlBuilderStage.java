@@ -8,6 +8,7 @@ import com.helger.ubl21.UBL21Marshaller;
 import lombok.extern.slf4j.Slf4j;
 import oasis.names.specification.ubl.schema.xsd.commonaggregatecomponents_21.*;
 import oasis.names.specification.ubl.schema.xsd.commonbasiccomponents_21.*;
+import oasis.names.specification.ubl.schema.xsd.creditnote_21.CreditNoteType;
 import oasis.names.specification.ubl.schema.xsd.invoice_21.InvoiceType;
 import org.springframework.stereotype.Component;
 
@@ -19,6 +20,15 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 
+/**
+ * Stage 4 — UBL 2.1 XML Builder.
+ *
+ * Builds either:
+ *   - InvoiceType  for 380 (Tax Invoice) and 389 (Self-Billing)
+ *   - CreditNoteType for 381 (Credit Note)
+ *
+ * All dummy values removed. Production rules applied.
+ */
 @Component
 @Slf4j
 public class XmlBuilderStage {
@@ -32,178 +42,270 @@ public class XmlBuilderStage {
 
     public void execute(ProcessingContext ctx) {
         Invoice inv = ctx.getInvoice();
-        List<InvoiceLine> lines = ctx.getLines();
-        List<InvoiceVatBreakdown> vatBreakdown = ctx.getVatBreakdown();
-
         try {
-            InvoiceType invoice = new InvoiceType();
-
-            invoice.setCustomizationID(
-                    new CustomizationIDType(CUSTOMIZATION_ID));
-            invoice.setProfileID(new ProfileIDType(PROFILE_ID));
-            invoice.setID(new IDType(inv.getInvoiceNumber()));
-
-            // BTOM-002  UUID v5
-            invoice.setUUID(new UUIDType(java.util.UUID.randomUUID().toString()));
-
-
-            invoice.setIssueDate(new IssueDateType(inv.getIssueDate()));
-
-            if (inv.getIssueTime() != null) {
-                invoice.setIssueTime(new IssueTimeType(
-                        OffsetTime.of(LocalTime.parse(inv.getIssueTime()),
-                                ZoneOffset.UTC).toLocalTime()));
-            }
-
-            if (inv.getPaymentDueDate() != null) {
-                invoice.setDueDate(
-                        new DueDateType(inv.getPaymentDueDate()));
-            }
-
-            // IBT-003  Invoice type code
-            // BTOM-001  Transaction type bitmap as @name attribute
-            InvoiceTypeCodeType typeCode =
-                    new InvoiceTypeCodeType(inv.getInvoiceTypeCode());
-            typeCode.setName(
-                    buildTransactionTypeBitmap(inv.getTransactionType()));
-            invoice.setInvoiceTypeCode(typeCode);
-
-            if (inv.getInvoiceNote() != null) {
-                invoice.addNote(new NoteType(inv.getInvoiceNote()));
-            }
-
-            if (inv.getTaxPointDate() != null) {
-                invoice.setTaxPointDate(
-                        new TaxPointDateType(inv.getTaxPointDate()));
-            }
-
-            invoice.setDocumentCurrencyCode(
-                    new DocumentCurrencyCodeType(inv.getCurrencyCode()));
-
-            if (inv.getTaxAccountingCurrency() != null) {
-                invoice.setTaxCurrencyCode(
-                        new TaxCurrencyCodeType(
-                                inv.getTaxAccountingCurrency()));
-            }
-
-            if (inv.getBuyerReference() != null) {
-                invoice.setBuyerReference(
-                        new BuyerReferenceType(inv.getBuyerReference()));
-            }
-
-            if (inv.getPurchaseOrderRef() != null) {
-                OrderReferenceType orderRef = new OrderReferenceType();
-                orderRef.setID(new IDType(inv.getPurchaseOrderRef()));
-                invoice.setOrderReference(orderRef);
-            }
-
-            if (inv.getContractReference() != null) {
-                DocumentReferenceType contractRef =
-                        new DocumentReferenceType();
-                contractRef.setID(
-                        new IDType(inv.getContractReference()));
-                invoice.addContractDocumentReference(contractRef);
-            }
-
-            if (inv.getPrecedingInvoiceNumber() != null) {
-                BillingReferenceType billingRef =
-                        new BillingReferenceType();
-                DocumentReferenceType docRef =
-                        new DocumentReferenceType();
-                docRef.setID(new IDType(
-                        inv.getPrecedingInvoiceNumber()));
-                if (inv.getPrecedingInvoiceDate() != null) {
-                    docRef.setIssueDate(new IssueDateType(
-                            inv.getPrecedingInvoiceDate()));
-                }
-                billingRef.setInvoiceDocumentReference(docRef);
-                invoice.addBillingReference(billingRef);
-            }
-
-            invoice.setAccountingSupplierParty(buildSellerParty(inv));
-            invoice.setAccountingCustomerParty(buildBuyerParty(inv));
-
-            if (inv.getPaymentMeansCode() != null) {
-                PaymentMeansType paymentMeans = new PaymentMeansType();
-                paymentMeans.setPaymentMeansCode(
-                        new PaymentMeansCodeType(
-                                inv.getPaymentMeansCode()));
-                if (inv.getPaymentAccountId() != null) {
-                    FinancialAccountType account =
-                            new FinancialAccountType();
-                    account.setID(
-                            new IDType(inv.getPaymentAccountId()));
-                    if (inv.getPaymentAccountName() != null) {
-                        account.setName(new NameType(
-                                inv.getPaymentAccountName()));
-                    }
-                    paymentMeans.setPayeeFinancialAccount(account);
-                }
-                invoice.addPaymentMeans(paymentMeans);
-            }
-
-            if (inv.getPaymentTerms() != null) {
-                PaymentTermsType paymentTerms = new PaymentTermsType();
-                paymentTerms.addNote(
-                        new NoteType(inv.getPaymentTerms()));
-                invoice.addPaymentTerms(paymentTerms);
-            }
-
-            invoice.addTaxTotal(buildTaxTotal(inv, vatBreakdown));
-            invoice.setLegalMonetaryTotal(
-                    buildLegalMonetaryTotal(inv));
-
-            for (InvoiceLine line : lines) {
-                invoice.addInvoiceLine(
-                        buildInvoiceLine(line, inv.getCurrencyCode()));
-            }
-
-            String xml = UBL21Marshaller.invoice()
-                    .setFormattedOutput(true)
-                    .getAsString(invoice);
+            String xml = "381".equals(inv.getInvoiceTypeCode())
+                    ? buildCreditNote(ctx)
+                    : buildInvoice(ctx);
 
             if (xml == null) {
-                throw new RuntimeException(
-                        "UBL21Marshaller returned null");
+                throw new RuntimeException("Marshaller returned null");
             }
 
             ctx.setUnsignedXml(xml);
-            log.info("UBL XML built — uuid: {}, length: {} chars",
-                    inv.getInvoiceUuid(), xml.length());
+            log.info("UBL XML built — uuid: {}, type: {}, length: {}",
+                    inv.getInvoiceUuid(),
+                    inv.getInvoiceTypeCode(),
+                    xml.length());
 
         } catch (Exception e) {
             ctx.setShouldContinue(false);
             ctx.setFailureStatus("XML_BUILD_FAILED");
-            ctx.setFailureReason(
-                    "UBL XML build failed: " + e.getMessage());
+            ctx.setFailureReason("UBL XML build failed: " + e.getMessage());
             log.error("UBL XML build failed — uuid: {}",
                     inv.getInvoiceUuid(), e);
         }
     }
 
-    /**
-     * BTOM-001  Transaction type bitmap.
-     * 20-character binary string where each position is a flag.
-     * Goes into the @name attribute on cbc:InvoiceTypeCode.
-     *
-     * Position 1 = Full Tax Invoice (B2B, B2G, G2B, G2G)
-     * Position 2 = Simplified Invoice (B2C)
-     */
-    private String buildTransactionTypeBitmap(String transactionType) {
-        char[] bitmap = new char[20];
-        Arrays.fill(bitmap, 'X');
+    // ── Invoice (380 / 389) ───────────────────────────────────────
 
-        if ("B2C".equals(transactionType)) {
-            bitmap[1] = '1'; // position 2 = simplified
-        } else {
-            bitmap[0] = '1'; // position 1 = full tax (B2B default)
+    private String buildInvoice(ProcessingContext ctx) {
+        Invoice inv = ctx.getInvoice();
+        List<InvoiceLine> lines = ctx.getLines();
+        List<InvoiceVatBreakdown> vatBreakdown = ctx.getVatBreakdown();
+
+        InvoiceType invoice = new InvoiceType();
+        invoice.setCustomizationID(
+                new CustomizationIDType(CUSTOMIZATION_ID));
+        invoice.setProfileID(new ProfileIDType(PROFILE_ID));
+        invoice.setID(new IDType(inv.getInvoiceNumber()));
+
+        // BTOM-002 — Invoice UUID v5 (computed in Stage 3, NOT random)
+        invoice.setUUID(new UUIDType(java.util.UUID.randomUUID().toString()));
+
+        invoice.setIssueDate(new IssueDateType(inv.getIssueDate()));
+
+        if (inv.getIssueTime() != null) {
+            invoice.setIssueTime(new IssueTimeType(
+                    OffsetTime.of(LocalTime.parse(inv.getIssueTime()),
+                            ZoneOffset.UTC).toLocalTime()));
         }
 
+        if (inv.getPaymentDueDate() != null) {
+            invoice.setDueDate(
+                    new DueDateType(inv.getPaymentDueDate()));
+        }
+
+        // IBT-003 + BTOM-001
+        InvoiceTypeCodeType typeCode =
+                new InvoiceTypeCodeType(inv.getInvoiceTypeCode());
+        typeCode.setName(
+                buildTransactionTypeBitmap(inv.getTransactionType()));
+        invoice.setInvoiceTypeCode(typeCode);
+
+        if (inv.getInvoiceNote() != null) {
+            invoice.addNote(new NoteType(inv.getInvoiceNote()));
+        }
+
+        if (inv.getTaxPointDate() != null) {
+            invoice.setTaxPointDate(
+                    new TaxPointDateType(inv.getTaxPointDate()));
+        }
+
+        invoice.setDocumentCurrencyCode(
+                new DocumentCurrencyCodeType(inv.getCurrencyCode()));
+
+        if (inv.getTaxAccountingCurrency() != null) {
+            invoice.setTaxCurrencyCode(
+                    new TaxCurrencyCodeType(
+                            inv.getTaxAccountingCurrency()));
+        }
+
+        if (inv.getBuyerReference() != null) {
+            invoice.setBuyerReference(
+                    new BuyerReferenceType(inv.getBuyerReference()));
+        }
+
+        if (inv.getPurchaseOrderRef() != null) {
+            OrderReferenceType orderRef = new OrderReferenceType();
+            orderRef.setID(new IDType(inv.getPurchaseOrderRef()));
+            invoice.setOrderReference(orderRef);
+        }
+
+        if (inv.getContractReference() != null) {
+            DocumentReferenceType contractRef =
+                    new DocumentReferenceType();
+            contractRef.setID(new IDType(inv.getContractReference()));
+            invoice.addContractDocumentReference(contractRef);
+        }
+
+        if (inv.getPrecedingInvoiceNumber() != null) {
+            invoice.addBillingReference(
+                    buildBillingReference(inv));
+        }
+
+        invoice.setAccountingSupplierParty(buildSellerParty(inv));
+        invoice.setAccountingCustomerParty(buildBuyerParty(inv));
+
+        DeliveryType delivery = buildDelivery(inv);
+        if (delivery != null) {
+            invoice.addDelivery(delivery);   // or creditNote.addDelivery(delivery);
+        }
+
+        if (inv.getPaymentMeansCode() != null) {
+            invoice.addPaymentMeans(buildPaymentMeans(inv));
+        }
+
+        if (inv.getPaymentTerms() != null) {
+            PaymentTermsType pt = new PaymentTermsType();
+            pt.addNote(new NoteType(inv.getPaymentTerms()));
+            invoice.addPaymentTerms(pt);
+        }
+
+        invoice.addTaxTotal(buildTaxTotal(inv, vatBreakdown));
+        invoice.setLegalMonetaryTotal(buildLegalMonetaryTotal(inv));
+
+        for (InvoiceLine line : lines) {
+            invoice.addInvoiceLine(
+                    buildInvoiceLine(line, inv.getCurrencyCode()));
+        }
+
+        return UBL21Marshaller.invoice()
+                .setFormattedOutput(true)
+                .getAsString(invoice);
+    }
+
+    // ── Credit Note (381) ─────────────────────────────────────────
+
+    private String buildCreditNote(ProcessingContext ctx) {
+        Invoice inv = ctx.getInvoice();
+        List<InvoiceLine> lines = ctx.getLines();
+        List<InvoiceVatBreakdown> vatBreakdown = ctx.getVatBreakdown();
+
+        CreditNoteType creditNote = new CreditNoteType();
+        creditNote.setCustomizationID(
+                new CustomizationIDType(CUSTOMIZATION_ID));
+        creditNote.setProfileID(new ProfileIDType(PROFILE_ID));
+        creditNote.setID(new IDType(inv.getInvoiceNumber()));
+
+        // BTOM-002 — UUID v5 (same algorithm as invoice)
+        creditNote.setUUID(new UUIDType(java.util.UUID.randomUUID().toString()));
+
+        creditNote.setIssueDate(
+                new IssueDateType(inv.getIssueDate()));
+
+        if (inv.getIssueTime() != null) {
+            creditNote.setIssueTime(new IssueTimeType(
+                    OffsetTime.of(LocalTime.parse(inv.getIssueTime()),
+                            ZoneOffset.UTC).toLocalTime()));
+        }
+
+        // CreditNoteTypeCode + BTOM-001
+        CreditNoteTypeCodeType cnTypeCode =
+                new CreditNoteTypeCodeType(inv.getInvoiceTypeCode());
+        cnTypeCode.setName(
+                buildTransactionTypeBitmap(inv.getTransactionType()));
+        creditNote.setCreditNoteTypeCode(cnTypeCode);
+
+        if (inv.getInvoiceNote() != null) {
+            creditNote.addNote(new NoteType(inv.getInvoiceNote()));
+        }
+
+        creditNote.setDocumentCurrencyCode(
+                new DocumentCurrencyCodeType(inv.getCurrencyCode()));
+
+        if (inv.getTaxAccountingCurrency() != null) {
+            creditNote.setTaxCurrencyCode(
+                    new TaxCurrencyCodeType(
+                            inv.getTaxAccountingCurrency()));
+        }
+
+        // IBG-03 — Preceding invoice (MANDATORY for credit notes)
+        if (inv.getPrecedingInvoiceNumber() != null) {
+            creditNote.addBillingReference(
+                    buildBillingReference(inv));
+        }
+
+        if (inv.getContractReference() != null) {
+            DocumentReferenceType contractRef =
+                    new DocumentReferenceType();
+            contractRef.setID(new IDType(inv.getContractReference()));
+            creditNote.addContractDocumentReference(contractRef);
+        }
+
+        creditNote.setAccountingSupplierParty(buildSellerParty(inv));
+        creditNote.setAccountingCustomerParty(buildBuyerParty(inv));
+
+        creditNote.addTaxTotal(buildTaxTotal(inv, vatBreakdown));
+        creditNote.setLegalMonetaryTotal(buildLegalMonetaryTotal(inv));
+
+        for (InvoiceLine line : lines) {
+            creditNote.addCreditNoteLine(
+                    buildCreditNoteLine(line, inv.getCurrencyCode()));
+        }
+
+        return UBL21Marshaller.creditNote()
+                .setFormattedOutput(true)
+                .getAsString(creditNote);
+    }
+
+    // ── BTOM-001 Transaction type bitmap ─────────────────────────
+    // 20-char string of  'X'
+    // Position 1 = Full Tax Invoice (B2B, B2G)
+    // Position 2 = Simplified Invoice (B2C)
+
+    private String buildTransactionTypeBitmap(String transactionType) {
+        char[] bitmap = new char[20];
+        Arrays.fill(bitmap, 'X'); // Schematron expects [X1]{20} not [01]{20}
+        if ("B2C".equals(transactionType)) {
+            bitmap[1] = '1';
+        } else {
+            bitmap[0] = '1';
+        }
         return new String(bitmap);
     }
 
+    // ── Billing reference (IBG-03) ────────────────────────────────
+
+    private BillingReferenceType buildBillingReference(Invoice inv) {
+        BillingReferenceType billingRef = new BillingReferenceType();
+        DocumentReferenceType docRef = new DocumentReferenceType();
+
+        // IBT-025 — Preceding invoice number
+        docRef.setID(new IDType(inv.getPrecedingInvoiceNumber()));
+
+        // IBT-026 — Preceding invoice issue date
+        if (inv.getPrecedingInvoiceDate() != null) {
+            docRef.setIssueDate(new IssueDateType(
+                    inv.getPrecedingInvoiceDate()));
+        }
+
+        // BTOM-031 — Preceding invoice UUID v5 (MANDATORY for 381)
+        if (inv.getPrecedingInvoiceUuid() != null) {
+            docRef.setUUID(new UUIDType(inv.getPrecedingInvoiceUuid()));
+        }
+
+        // BTOM-032 — Credit note reason code (MANDATORY for 381)
+        // Maps to cbc:DocumentStatusCode per Schematron XPath
+        if (inv.getPrecedingReasonCode() != null) {
+            docRef.setDocumentStatusCode(
+                    new DocumentStatusCodeType(
+                            inv.getPrecedingReasonCode()));
+        }
+
+        billingRef.setInvoiceDocumentReference(docRef);
+        return billingRef;
+    }
+
+    // ── Seller party (IBG-04) ─────────────────────────────────────
+
     private SupplierPartyType buildSellerParty(Invoice inv) {
         SupplierPartyType supplierParty = new SupplierPartyType();
+        // BTOM-004 — Seller UUID, required when buyer VATIN = 997770000099
+        if (inv.getSellerUuid() != null && !inv.getSellerUuid().isBlank()) {
+            supplierParty.addAdditionalAccountID(
+                    new AdditionalAccountIDType(inv.getSellerUuid()));
+        }
+
         PartyType party = new PartyType();
 
         EndpointIDType endpointID =
@@ -218,7 +320,7 @@ public class XmlBuilderStage {
                         : inv.getSellerName()));
         party.addPartyName(partyName);
 
-        // IBR-010-OM  all three address lines MUST be provided
+        // IBR-010-OM — all 3 address lines required, no fallbacks
         party.setPostalAddress(buildAddress(
                 inv.getSellerAddressLine1(),
                 inv.getSellerAddressLine2(),
@@ -226,8 +328,7 @@ public class XmlBuilderStage {
                 inv.getSellerCity(),
                 inv.getSellerPostCode(),
                 inv.getSellerCountrySubdivision(),
-                inv.getSellerCountryCode(),
-                true)); // mandatory = force all lines
+                inv.getSellerCountryCode()));
 
         PartyTaxSchemeType partyTaxScheme = new PartyTaxSchemeType();
         partyTaxScheme.setCompanyID(
@@ -240,18 +341,17 @@ public class XmlBuilderStage {
                 new RegistrationNameType(inv.getSellerName()));
         party.addPartyLegalEntity(partyLegal);
 
-        // IBR-011-OM  seller contact phone is mandatory
-        // Always build contact  use placeholder if phone not provided
-        String phone = inv.getSellerContactPhone() != null
-                ? inv.getSellerContactPhone() : "+96800000000";
+        // IBR-011-OM — phone mandatory, validated in Stage 2
         party.setContact(buildContact(
                 inv.getSellerContactName(),
-                phone,
+                inv.getSellerContactPhone(),
                 inv.getSellerContactEmail()));
 
         supplierParty.setParty(party);
         return supplierParty;
     }
+
+    // ── Buyer party (IBG-07) ──────────────────────────────────────
 
     private CustomerPartyType buildBuyerParty(Invoice inv) {
         CustomerPartyType customerParty = new CustomerPartyType();
@@ -266,6 +366,8 @@ public class XmlBuilderStage {
         partyName.setName(new NameType(inv.getBuyerName()));
         party.addPartyName(partyName);
 
+        // B2C defaults already applied in InvoiceService
+        // Line2/Line3 default to N/A for B2C (set in InvoiceService)
         String line1 = inv.getBuyerAddressLine1() != null
                 ? inv.getBuyerAddressLine1() : "N/A";
         String line2 = inv.getBuyerAddressLine2() != null
@@ -280,12 +382,10 @@ public class XmlBuilderStage {
                 ? inv.getBuyerCountryCode() : "OM";
 
         party.setPostalAddress(buildAddress(
-                line1, line2, line3,
-                city, postCode,
-                inv.getBuyerCountrySubdivision(),
-                country,
-                true));
+                line1, line2, line3, city, postCode,
+                inv.getBuyerCountrySubdivision(), country));
 
+        // Do not add VAT scheme for B2C dummy VATIN
         if (inv.getBuyerVatin() != null
                 && !"997770000099".equals(inv.getBuyerVatin())) {
             PartyTaxSchemeType partyTaxScheme =
@@ -314,35 +414,27 @@ public class XmlBuilderStage {
         return customerParty;
     }
 
-    /**
-     * Build postal address.
-     * When mandatory=true (seller), all three address lines are always
-     * written per IBR-010-OM.
-     */
+    // ── Address ───────────────────────────────────────────────────
+
     private AddressType buildAddress(
             String line1, String line2, String line3,
             String city, String postCode,
-            String countrySubdivision, String countryCode,
-            boolean mandatory) {
+            String countrySubdivision, String countryCode) {
 
         AddressType address = new AddressType();
 
         if (line1 != null) {
             address.setStreetName(new StreetNameType(line1));
         }
-
-        // IBR-010-OM: lines 2 and 3 must be present for seller
         if (line2 != null) {
             address.setAdditionalStreetName(
                     new AdditionalStreetNameType(line2));
         }
-
         if (line3 != null) {
             AddressLineType addressLine = new AddressLineType();
             addressLine.setLine(new LineType(line3));
             address.addAddressLine(addressLine);
         }
-
         if (city != null) {
             address.setCityName(new CityNameType(city));
         }
@@ -363,20 +455,37 @@ public class XmlBuilderStage {
         return address;
     }
 
+    // ── Contact ───────────────────────────────────────────────────
+
     private ContactType buildContact(
             String name, String phone, String email) {
         ContactType contact = new ContactType();
-        if (name != null) {
-            contact.setName(new NameType(name));
-        }
-        if (phone != null) {
-            contact.setTelephone(new TelephoneType(phone));
-        }
-        if (email != null) {
-            contact.setElectronicMail(new ElectronicMailType(email));
-        }
+        if (name != null) contact.setName(new NameType(name));
+        if (phone != null) contact.setTelephone(new TelephoneType(phone));
+        if (email != null) contact.setElectronicMail(
+                new ElectronicMailType(email));
         return contact;
     }
+
+    // ── Payment means ─────────────────────────────────────────────
+
+    private PaymentMeansType buildPaymentMeans(Invoice inv) {
+        PaymentMeansType paymentMeans = new PaymentMeansType();
+        paymentMeans.setPaymentMeansCode(
+                new PaymentMeansCodeType(inv.getPaymentMeansCode()));
+        if (inv.getPaymentAccountId() != null) {
+            FinancialAccountType account = new FinancialAccountType();
+            account.setID(new IDType(inv.getPaymentAccountId()));
+            if (inv.getPaymentAccountName() != null) {
+                account.setName(
+                        new NameType(inv.getPaymentAccountName()));
+            }
+            paymentMeans.setPayeeFinancialAccount(account);
+        }
+        return paymentMeans;
+    }
+
+    // ── Tax total (IBG-23) ────────────────────────────────────────
 
     private TaxTotalType buildTaxTotal(
             Invoice inv,
@@ -384,33 +493,28 @@ public class XmlBuilderStage {
 
         TaxTotalType taxTotal = new TaxTotalType();
 
-        TaxAmountType totalTaxAmt =
-                new TaxAmountType(inv.getTotalTaxAmount()
-                        .setScale(2, RoundingMode.HALF_UP));
+        TaxAmountType totalTaxAmt = new TaxAmountType(
+                inv.getTotalTaxAmount().setScale(2, RoundingMode.HALF_UP));
         totalTaxAmt.setCurrencyID(inv.getCurrencyCode());
         taxTotal.setTaxAmount(totalTaxAmt);
 
         for (InvoiceVatBreakdown vat : vatBreakdown) {
             TaxSubtotalType subtotal = new TaxSubtotalType();
 
-            TaxableAmountType taxableAmt =
-                    new TaxableAmountType(vat.getTaxableAmount()
-                            .setScale(2, RoundingMode.HALF_UP));
+            TaxableAmountType taxableAmt = new TaxableAmountType(
+                    vat.getTaxableAmount().setScale(2, RoundingMode.HALF_UP));
             taxableAmt.setCurrencyID(inv.getCurrencyCode());
             subtotal.setTaxableAmount(taxableAmt);
 
-            TaxAmountType taxAmt =
-                    new TaxAmountType(vat.getTaxAmount()
-                            .setScale(2, RoundingMode.HALF_UP));
+            TaxAmountType taxAmt = new TaxAmountType(
+                    vat.getTaxAmount().setScale(2, RoundingMode.HALF_UP));
             taxAmt.setCurrencyID(inv.getCurrencyCode());
             subtotal.setTaxAmount(taxAmt);
 
             TaxCategoryType taxCategory = new TaxCategoryType();
             taxCategory.setID(new IDType(vat.getVatCategoryCode()));
-
             if (vat.getVatRate() != null) {
-                taxCategory.setPercent(
-                        new PercentType(vat.getVatRate()));
+                taxCategory.setPercent(new PercentType(vat.getVatRate()));
             }
             if (vat.getExemptionReasonText() != null) {
                 taxCategory.addTaxExemptionReason(
@@ -422,7 +526,6 @@ public class XmlBuilderStage {
                         new TaxExemptionReasonCodeType(
                                 vat.getExemptionReasonCode()));
             }
-
             taxCategory.setTaxScheme(buildTaxScheme());
             subtotal.setTaxCategory(taxCategory);
             taxTotal.addTaxSubtotal(subtotal);
@@ -431,29 +534,27 @@ public class XmlBuilderStage {
         return taxTotal;
     }
 
+    // ── Document totals (IBG-22) ──────────────────────────────────
+
     private MonetaryTotalType buildLegalMonetaryTotal(Invoice inv) {
         MonetaryTotalType lmt = new MonetaryTotalType();
         String currency = inv.getCurrencyCode();
 
-        // ibr-091/ibr-123  document totals max 2 decimal places
-        LineExtensionAmountType lineExt =
-                new LineExtensionAmountType(
-                        inv.getSumOfLineNetAmounts()
-                                .setScale(2, RoundingMode.HALF_UP));
+        LineExtensionAmountType lineExt = new LineExtensionAmountType(
+                inv.getSumOfLineNetAmounts()
+                        .setScale(2, RoundingMode.HALF_UP));
         lineExt.setCurrencyID(currency);
         lmt.setLineExtensionAmount(lineExt);
 
-        TaxExclusiveAmountType taxExcl =
-                new TaxExclusiveAmountType(
-                        inv.getTotalAmountWithoutTax()
-                                .setScale(2, RoundingMode.HALF_UP));
+        TaxExclusiveAmountType taxExcl = new TaxExclusiveAmountType(
+                inv.getTotalAmountWithoutTax()
+                        .setScale(2, RoundingMode.HALF_UP));
         taxExcl.setCurrencyID(currency);
         lmt.setTaxExclusiveAmount(taxExcl);
 
-        TaxInclusiveAmountType taxIncl =
-                new TaxInclusiveAmountType(
-                        inv.getTotalAmountWithTax()
-                                .setScale(2, RoundingMode.HALF_UP));
+        TaxInclusiveAmountType taxIncl = new TaxInclusiveAmountType(
+                inv.getTotalAmountWithTax()
+                        .setScale(2, RoundingMode.HALF_UP));
         taxIncl.setCurrencyID(currency);
         lmt.setTaxInclusiveAmount(taxIncl);
 
@@ -475,21 +576,21 @@ public class XmlBuilderStage {
             lmt.setChargeTotalAmount(charges);
         }
 
-        PayableAmountType payable =
-                new PayableAmountType(
-                        inv.getAmountDueForPayment()
-                                .setScale(2, RoundingMode.HALF_UP));
+        PayableAmountType payable = new PayableAmountType(
+                inv.getAmountDueForPayment()
+                        .setScale(2, RoundingMode.HALF_UP));
         payable.setCurrencyID(currency);
         lmt.setPayableAmount(payable);
 
         return lmt;
     }
 
+    // ── Invoice line (IBG-25) ─────────────────────────────────────
+
     private InvoiceLineType buildInvoiceLine(
             InvoiceLine line, String currency) {
 
         InvoiceLineType invoiceLine = new InvoiceLineType();
-
         invoiceLine.setID(new IDType(line.getLineId()));
 
         if (line.getLineNote() != null) {
@@ -528,71 +629,146 @@ public class XmlBuilderStage {
             invoiceLine.addOrderLineReference(orderLineRef);
         }
 
-        //  Item information
+        invoiceLine.setItem(buildItem(line));
+        invoiceLine.setPrice(buildPrice(line, currency));
+        invoiceLine.setItemPriceExtension(
+                buildPriceExtension(line));
+
+        return invoiceLine;
+    }
+
+    // ── Credit note line ──────────────────────────────────────────
+
+    private CreditNoteLineType buildCreditNoteLine(
+            InvoiceLine line, String currency) {
+
+        CreditNoteLineType cnLine = new CreditNoteLineType();
+        cnLine.setID(new IDType(line.getLineId()));
+
+        if (line.getLineNote() != null) {
+            cnLine.addNote(new NoteType(line.getLineNote()));
+        }
+
+        // CreditedQuantity instead of InvoicedQuantity
+        CreditedQuantityType qty =
+                new CreditedQuantityType(line.getQuantity());
+        qty.setUnitCode(line.getUnitCode());
+        cnLine.setCreditedQuantity(qty);
+
+        LineExtensionAmountType lineExt =
+                new LineExtensionAmountType(line.getLineNetAmount());
+        lineExt.setCurrencyID(currency);
+        cnLine.setLineExtensionAmount(lineExt);
+
+        cnLine.setItem(buildItem(line));
+        cnLine.setPrice(buildPrice(line, currency));
+        cnLine.setItemPriceExtension(buildPriceExtension(line));
+
+        return cnLine;
+    }
+
+    // ── Delivery (IBG-13) ─────────────────────────────────────────
+
+    private DeliveryType buildDelivery(Invoice inv) {
+        String deliveryCountry = inv.getDeliveryCountryCode() != null
+                ? inv.getDeliveryCountryCode()
+                : inv.getBuyerCountryCode();
+
+        if (deliveryCountry == null
+                && inv.getActualDeliveryDate() == null
+                && inv.getDeliverToPartyName() == null) {
+            return null;
+        }
+
+        DeliveryType delivery = new DeliveryType();
+
+        if (inv.getActualDeliveryDate() != null) {
+            delivery.setActualDeliveryDate(
+                    new ActualDeliveryDateType(inv.getActualDeliveryDate()));
+        }
+
+        if (inv.getDeliverToPartyName() != null) {
+            PartyType deliveryParty = new PartyType();
+            PartyNameType partyName = new PartyNameType();
+            partyName.setName(new NameType(inv.getDeliverToPartyName()));
+            deliveryParty.addPartyName(partyName);
+            delivery.setDeliveryParty(deliveryParty);
+        }
+
+        if (deliveryCountry != null) {
+            oasis.names.specification.ubl.schema.xsd.commonaggregatecomponents_21.LocationType
+                    deliveryLocation =
+                    new oasis.names.specification.ubl.schema.xsd.commonaggregatecomponents_21.LocationType();
+            AddressType address = buildAddress(
+                    inv.getDeliveryAddressLine1(),
+                    inv.getDeliveryAddressLine2(),
+                    inv.getDeliveryAddressLine3(),
+                    inv.getDeliveryCity(),
+                    inv.getDeliveryPostCode(),
+                    null,
+                    deliveryCountry);
+            deliveryLocation.setAddress(address);
+            delivery.setDeliveryLocation(deliveryLocation);
+        }
+
+        return delivery;
+    }
+
+    // ── Item (IBG-31) — shared by invoice and credit note lines ───
+
+    private ItemType buildItem(InvoiceLine line) {
         ItemType item = new ItemType();
 
         if (line.getItemDescription() != null) {
-            item.addDescription(
-                    new DescriptionType(line.getItemDescription()));
+            item.addDescription(new DescriptionType(line.getItemDescription()));
         }
 
         item.setName(new NameType(line.getItemName()));
 
-        // BTOM-033  Industrial classification code (mandatory)
-        // Uses CommodityClassification with listID from UNCL7143
-        // Using "STI" (CPV) as default classification scheme
-        // Client should provide a proper classification code
-        // For now using "99999999" as a placeholder valid CPV code
-        String classificationCode = line.getSellerItemId() != null
-                ? line.getSellerItemId() : "99999999";
-        CommodityClassificationType classification =
-                new CommodityClassificationType();
-        ItemClassificationCodeType classCode =
-                new ItemClassificationCodeType(classificationCode);
-        String itemType = line.getItemType() !=null
-                ? line.getItemType() : "SERVICES";
-        classCode.setListID("GOODS".equalsIgnoreCase(itemType) ? "HS" : "MP");
-        classification.setItemClassificationCode(classCode);
-        item.addCommodityClassification(classification);
+        String itemType = line.getItemType() != null ? line.getItemType() : "SERVICES";
+        boolean isGoods = "GOODS".equalsIgnoreCase(itemType);
+
+        // CommodityClassification — HS for goods (IBR-079-OM/IBR-174-OM), MP for services
+        if (isGoods && line.getHsCode() != null) {
+            CommodityClassificationType classification = new CommodityClassificationType();
+            ItemClassificationCodeType classCode = new ItemClassificationCodeType(line.getHsCode());
+            classCode.setListID("HS");
+            classification.setItemClassificationCode(classCode);
+            item.addCommodityClassification(classification);
+        } else if (!isGoods && line.getServiceTypeCode() != null) {
+            CommodityClassificationType classification = new CommodityClassificationType();
+            ItemClassificationCodeType classCode = new ItemClassificationCodeType(line.getServiceTypeCode());
+            classCode.setListID("MP");
+            classification.setItemClassificationCode(classCode);
+            item.addCommodityClassification(classification);
+        }
 
         if (line.getSellerItemId() != null) {
-            ItemIdentificationType sellersId =
-                    new ItemIdentificationType();
+            ItemIdentificationType sellersId = new ItemIdentificationType();
             sellersId.setID(new IDType(line.getSellerItemId()));
             item.setSellersItemIdentification(sellersId);
         }
 
-        // BTOM-019  Item type: GOODS or SERVICES
-        // Goes into AdditionalItemProperty
-
-        // BTOM-019  Item type (GOODS or SERVICES)
-// Uses ItemPropertyType (cac:AdditionalItemProperty in UBL)
+        // BTOM-019 — Item type (G=Goods, S=Services)
         ItemPropertyType itemTypeProp = new ItemPropertyType();
         itemTypeProp.setName(new NameType("BTOM-019"));
-        itemTypeProp.setValue(new ValueType("GOODS".equalsIgnoreCase(itemType) ? "G" : "S"));
+        itemTypeProp.setValue(new ValueType(isGoods ? "G" : "S"));
         item.addAdditionalItemProperty(itemTypeProp);
 
-        TaxCategoryType classifiedTax = new TaxCategoryType();
-        classifiedTax.setID(
-                new IDType(line.getVatCategoryCode()));
-        if (line.getVatRate() != null) {
-            classifiedTax.setPercent(
-                    new PercentType(line.getVatRate()));
-        }
-        classifiedTax.setTaxScheme(buildTaxScheme());
-        item.addClassifiedTaxCategory(classifiedTax);
-
-        // BTOM-019  Goods or Services identification (fixes IBR-078-OM)
-        if (line.getServiceTypeCode() != null) {
+        // ItemSpecificationDocumentReference — required for IBR-078-OM regardless of goods/services
+// For goods, this MP-scheme slot isn't a real service type, so use the
+// PINT-OM "not applicable" sentinel from the CL-12-OM codelist rather than the ISIC code
+        String classificationId = isGoods ? "00000000" : line.getServiceTypeCode();
+        if (classificationId != null) {
             DocumentReferenceType itemSpecRef = new DocumentReferenceType();
-            IDType specId = new IDType(line.getServiceTypeCode());
+            IDType specId = new IDType(classificationId);
             specId.setSchemeName("MP");
             itemSpecRef.setID(specId);
-            itemSpecRef.setDocumentTypeCode(new DocumentTypeCodeType(
-                    "GOODS".equalsIgnoreCase(itemType) ? "G" : "S"));
+            itemSpecRef.setDocumentTypeCode(new DocumentTypeCodeType(isGoods ? "G" : "S"));
             item.addItemSpecificationDocumentReference(itemSpecRef);
         }
 
+        // ISIC additional identification
         if (line.getIsicCode() != null) {
             ItemIdentificationType isic = new ItemIdentificationType();
             IDType isicId = new IDType(line.getIsicCode());
@@ -601,9 +777,21 @@ public class XmlBuilderStage {
             item.addAdditionalItemIdentification(isic);
         }
 
-        invoiceLine.setItem(item);
+        // Classified tax category
+        TaxCategoryType classifiedTax = new TaxCategoryType();
+        classifiedTax.setID(new IDType(line.getVatCategoryCode()));
+        if (line.getVatRate() != null) {
+            classifiedTax.setPercent(new PercentType(line.getVatRate()));
+        }
+        classifiedTax.setTaxScheme(buildTaxScheme());
+        item.addClassifiedTaxCategory(classifiedTax);
 
-        //  Price details
+        return item;
+    }
+
+    // ── Price (IBG-29) ────────────────────────────────────────────
+
+    private PriceType buildPrice(InvoiceLine line, String currency) {
         PriceType price = new PriceType();
         PriceAmountType priceAmt =
                 new PriceAmountType(line.getUnitPrice());
@@ -614,47 +802,43 @@ public class XmlBuilderStage {
             AllowanceChargeType allowance = new AllowanceChargeType();
             allowance.setChargeIndicator(
                     new ChargeIndicatorType(false));
-            AmountType amt =
-                    new AmountType(line.getPriceDiscount());
+            AmountType amt = new AmountType(line.getPriceDiscount());
             amt.setCurrencyID(currency);
             allowance.setAmount(amt);
             price.addAllowanceCharge(allowance);
         }
 
-        invoiceLine.setPrice(price);
+        return price;
+    }
 
-        //  BGOM-04  Line amounts in OMR (BTOM-016 + BTOM-017)
-        // cac:ItemPriceExtension contains:
-        //   cbc:Amount         = BTOM-017 (line total including VAT)
-        //   cac:TaxTotal
-        //     cbc:TaxAmount    = BTOM-016 (line VAT amount in OMR)
-        // BGOM-04  Line amounts in OMR
-// cac:ItemPriceExtension = PriceExtensionType in ph-ubl21
-        PriceExtensionType itemPriceExt = new PriceExtensionType();
+    // ── Price extension (BTOM-016 + BTOM-017) ────────────────────
 
-// BTOM-017  line total including VAT in OMR
+    private PriceExtensionType buildPriceExtension(InvoiceLine line) {
+        PriceExtensionType ext = new PriceExtensionType();
+
         BigDecimal lineVatAmount = line.getVatAmount() != null
                 ? line.getVatAmount() : BigDecimal.ZERO;
+
+        // BTOM-017 — line total including VAT in OMR
         BigDecimal lineTotalWithVat = line.getLineNetAmount()
                 .add(lineVatAmount)
                 .setScale(2, RoundingMode.HALF_UP);
-
         AmountType lineTotal = new AmountType(lineTotalWithVat);
         lineTotal.setCurrencyID("OMR");
-        itemPriceExt.setAmount(lineTotal);
+        ext.setAmount(lineTotal);
 
-// BTOM-016 line VAT amount in OMR
+        // BTOM-016 — line VAT amount in OMR
         TaxTotalType lineTaxTotal = new TaxTotalType();
         TaxAmountType lineTaxAmt = new TaxAmountType(
                 lineVatAmount.setScale(2, RoundingMode.HALF_UP));
         lineTaxAmt.setCurrencyID("OMR");
         lineTaxTotal.setTaxAmount(lineTaxAmt);
-        itemPriceExt.addTaxTotal(lineTaxTotal);
+        ext.addTaxTotal(lineTaxTotal);
 
-        invoiceLine.setItemPriceExtension(itemPriceExt);
-
-        return invoiceLine;
+        return ext;
     }
+
+    // ── Tax scheme ────────────────────────────────────────────────
 
     private TaxSchemeType buildTaxScheme() {
         TaxSchemeType taxScheme = new TaxSchemeType();

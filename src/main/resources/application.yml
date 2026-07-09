@@ -49,7 +49,7 @@ fawtara:
       database: ${ODOO_DB:fawtaratest}
       username: ${ODOO_USERNAME:admin}
       password: ${ODOO_PASSWORD:admin}
-      enabled: ${ODOO_ENABLED:true}
+      enabled: ${ODOO_ENABLED:false}
 
 server:
   port: 8081

@@ -131,6 +131,10 @@ public class InvoiceService {
                     // Preceding invoice (credit notes)
                     .precedingInvoiceNumber(request.getPrecedingInvoice() != null
                             ? request.getPrecedingInvoice().getPrecedingInvoiceNumber() : null)
+                    .precedingInvoiceUuid(request.getPrecedingInvoice() != null
+                            ? request.getPrecedingInvoice().getPrecedingInvoiceUuid() : null)
+                    .precedingReasonCode(request.getPrecedingInvoice() != null
+                            ? request.getPrecedingInvoice().getCreditNoteReasonCode() : null)
                     .precedingInvoiceDate(request.getPrecedingInvoice() != null
                             && request.getPrecedingInvoice().getPrecedingInvoiceDate() != null
                             ? LocalDate.parse(request.getPrecedingInvoice().getPrecedingInvoiceDate()) : null)
@@ -202,6 +206,7 @@ public class InvoiceService {
                                 .receivedAt(invoice.getCreatedAt()
                                         .toInstant(java.time.ZoneOffset.UTC))
                                 .message("Invoice status: " + invoice.getStatus())
+                                .errorDetail(invoice.getErrorDetail())
                                 .build())
                         .orElse(InvoiceResponse.builder()
                                 .invoiceUuid(invoiceUuid)

@@ -1,0 +1,1 @@
+ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS hs_code VARCHAR(12);

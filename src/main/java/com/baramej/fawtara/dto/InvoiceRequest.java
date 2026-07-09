@@ -172,8 +172,8 @@ public class InvoiceRequest {
      */
     @NotBlank(message = "Seller VATIN is required")
     @Pattern(
-            regexp = "^OM11\\d{8}$",
-            message = "Seller VATIN must be OM11 followed by 8 digits"
+            regexp = "^OM\\d{10}$",
+            message = "Seller VATIN must be OM followed by 10 digits (e.g. OM1112345678)"
     )
     private String sellerVatin;
 
@@ -240,8 +240,8 @@ public class InvoiceRequest {
      * then sellerUuid MUST be present.
      */
     @Pattern(
-            regexp = "^(OM11\\d{8}|997770000099)?$",
-            message = "Buyer VATIN must be OM11 followed by 8 digits, or 997770000099 for B2C"
+            regexp = "^(OM\\d{10}|997770000099)?$",
+            message = "Buyer VATIN must be OM followed by 10 digits, or 997770000099 for B2C"
     )
     private String buyerVatin;
 

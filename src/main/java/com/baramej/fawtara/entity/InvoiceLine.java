@@ -92,6 +92,10 @@ public class InvoiceLine {
     @Column(name = "item_type")
     private String itemType;
 
+    /** IBT-158 — HS code for goods (12-digit Oman Customs code). Required when itemType=GOODS. */
+    @Column(name = "hs_code", length = 12)
+    private String hsCode;
+
     /** IBT-155 — Seller item identifier */
     @Column(name = "seller_item_id")
     private String sellerItemId;

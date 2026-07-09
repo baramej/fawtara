@@ -43,49 +43,61 @@ public class SchematronStage {
      * The Oman PINT invoice validation executor set.
      * Initialised once at startup — thread-safe singleton.
      */
-    private final IValidationExecutorSet<IValidationSourceXML> executorSet;
+    private final IValidationExecutorSet<IValidationSourceXML> invoiceExecutorSet;
+    private final IValidationExecutorSet<IValidationSourceXML> creditNoteExecutorSet;
+    private final DocumentBuilderFactory documentBuilderFactory;
 
     /**
      * DocumentBuilder for parsing XML string into a W3C Document.
      * Required because ValidationSourceXML.create() takes a Node,
      * not a byte array.
      */
-    private final DocumentBuilderFactory documentBuilderFactory;
 
     public SchematronStage() {
 
-        // Build registry and register only Oman PINT rules
+
         ValidationExecutorSetRegistry<IValidationSourceXML> registry =
                 new ValidationExecutorSetRegistry<>();
-
         PeppolValidationPintOM.init(registry);
 
-        // Get the Oman PINT billing invoice executor set
-        this.executorSet = registry.getOfID(
+        this.invoiceExecutorSet = registry.getOfID(
                 PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_INVOICE_1_0_0);
 
-        if (this.executorSet == null) {
-            log.warn("Oman PINT invoice executor set not found in registry. " +
-                    "Schematron will be skipped.");
-        } else {
-            log.info("Schematron validator initialised — " +
-                            "VID: {}",
-                    PeppolValidationPintOM
-                            .VID_OPENPEPPOL_OM_PINT_INVOICE_1_0_0);
-        }
+        this.creditNoteExecutorSet = registry.getOfID(
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_CREDIT_NOTE_1_0_0);
 
-        // Prepare XML parser  namespace-aware for UBL 2.1
+        log.info("Schematron validator initialised — " +
+                        "invoice VID: {}, credit note VID: {}",
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_INVOICE_1_0_0,
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_CREDIT_NOTE_1_0_0);
+
         this.documentBuilderFactory = DocumentBuilderFactory.newInstance();
         this.documentBuilderFactory.setNamespaceAware(true);
+        this.documentBuilderFactory.setValidating(false);
+        try {
+            this.documentBuilderFactory.setFeature(
+                    "http://apache.org/xml/features/nonvalidating/load-external-dtd",
+                    false);
+        } catch (Exception e) {
+            log.warn("Could not set DocumentBuilderFactory feature: {}",
+                    e.getMessage());
+        }
     }
 
     public void execute(ProcessingContext ctx) {
 
         String invoiceUuid = ctx.getInvoice().getInvoiceUuid();
+        String invoiceTypeCode = ctx.getInvoice().getInvoiceTypeCode();
 
-        if (this.executorSet == null) {
+        // Pick the correct executor set based on document type
+        IValidationExecutorSet<IValidationSourceXML> executorSet =
+                "381".equals(invoiceTypeCode)
+                        ? creditNoteExecutorSet
+                        : invoiceExecutorSet;
+
+        if (executorSet == null) {
             log.warn("Schematron skipped — executor set not available " +
-                    "— uuid: {}", invoiceUuid);
+                    "for type {} — uuid: {}", invoiceTypeCode, invoiceUuid);
             ctx.setSchematronPassed(true);
             return;
         }
@@ -116,7 +128,7 @@ public class SchematronStage {
             // ── Create validation source ───────────────────────────
             IValidationSourceXML source = ValidationSourceXML.create(
                     invoiceUuid,
-                    w3cDoc);
+                    w3cDoc.getDocumentElement());
 
             log.info("Running PINT-OM Schematron validation — uuid: {}",
                     invoiceUuid);

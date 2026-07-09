@@ -5,60 +5,58 @@ import com.baramej.fawtara.entity.InvoiceLine;
 import com.baramej.fawtara.entity.InvoiceVatBreakdown;
 import lombok.Builder;
 import lombok.Data;
+
 import java.util.List;
 
 /**
  * Carries all data through the processing pipeline stages.
-
  */
 @Data
 @Builder
 public class ProcessingContext {
 
     // ── Input ─────────────────────────────────────────────────────
-    /** The invoice loaded from PostgreSQL */
     private Invoice invoice;
-
-    /** Line items loaded from PostgreSQL */
     private List<InvoiceLine> lines;
-
-    /** VAT breakdown loaded from PostgreSQL */
     private List<InvoiceVatBreakdown> vatBreakdown;
 
-    // ── Stage outputs ─────────────────────────────────────────────
-
-    /** Stage 3 — Invoice UUID v5 computed from spec fields */
+    // ── Stage 3 outputs ───────────────────────────────────────────
+    /** Invoice UUID v5 computed from spec fields per BTOM-002 */
     private String invoiceUuidV5;
 
-    /** Stage 4 — Built UBL 2.1 XML as string (before signing) */
+    // ── Stage 4 outputs ───────────────────────────────────────────
+    /** UBL 2.1 XML as string (unsigned) */
     private String unsignedXml;
 
-    /** Stage 5 — Schematron passed or failed */
-    private boolean schematronPassed;
+    // ── Stage 4B outputs (TDD) ────────────────────────────────────
+    /** TDD XML as string */
+    private String tddXml;
 
-    /** Stage 5 — Schematron error detail if failed */
+    /** TDD UUID (UUID v4 per spec TDT-003) */
+    private String tddUuid;
+
+    // ── Stage 5 outputs ───────────────────────────────────────────
+    private boolean schematronPassed;
     private String schematronErrors;
 
-    /** Stage 6 — Signed XML as string */
+    // ── Stage 6 outputs ───────────────────────────────────────────
+    /** Signed XML as string */
     private String signedXml;
 
-    /** Stage 7 — QR code as base64 encoded PNG */
+    // ── Stage 7 outputs ───────────────────────────────────────────
+    /** QR code as base64 encoded PNG */
     private String qrCodeBase64;
 
-    /** Stage 7 — TLV encoded string used for QR */
+    /** TLV base64 string used as QR content */
     private String qrTlvBase64;
 
-    /** Stage 9 — Clearance ID from OTA (mock for now) */
+    // ── Stage 8 outputs ───────────────────────────────────────────
+    /** Clearance ID from OTA */
     private String clearanceId;
 
     // ── Processing state ──────────────────────────────────────────
-
-    /** Whether processing should continue to next stage */
-    private boolean shouldContinue;
-
-    /** Failure reason if shouldContinue = false */
+    @Builder.Default
+    private boolean shouldContinue = true;
     private String failureReason;
-
-    /** Status to set on the invoice if processing fails */
     private String failureStatus;
 }

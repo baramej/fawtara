@@ -55,6 +55,34 @@ public class MinioService {
      * Upload signed XML to MinIO.
      * Returns the object key (stored in PostgreSQL).
      */
+    public String uploadTdd(
+            String companyVatin,
+            String invoiceUuid,
+            String tddXml) throws Exception {
+
+        java.time.LocalDate now = java.time.LocalDate.now();
+        String objectKey = String.format("tdd/%s/%d/%02d/%s.xml",
+                companyVatin,
+                now.getYear(),
+                now.getMonthValue(),
+                invoiceUuid);
+
+        byte[] content = tddXml.getBytes(
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        minioClient.putObject(PutObjectArgs.builder()
+                .bucket(properties.getBucketXml())
+                .object(objectKey)
+                .stream(new ByteArrayInputStream(content),
+                        content.length, -1)
+                .contentType("application/xml")
+                .build());
+
+        log.info("TDD uploaded to MinIO — key: {}, size: {} bytes",
+                objectKey, content.length);
+
+        return objectKey;
+    }
     public String uploadSignedXml(
             String companyVatin,
             String invoiceUuid,

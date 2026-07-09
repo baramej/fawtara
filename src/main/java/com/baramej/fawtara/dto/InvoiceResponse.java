@@ -23,4 +23,7 @@ public class InvoiceResponse {
 
     /** Human readable message */
     private String message;
+
+    /** Detailed error/validation failure reason, populated only when status is a failure state */
+    private String errorDetail;
 }

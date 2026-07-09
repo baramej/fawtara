@@ -119,6 +119,9 @@ public class InvoiceLineDto {
      * Seller's own internal item code.
      */
     private String sellerItemId;
+
+    /** IBT-158 — HS code for goods (12-digit Oman Customs code). Required when itemType=GOODS. */
+    private String hsCode;
     /**
      * BTOM-034 — Service Type classification code.
      * MANDATORY for services when not simplified/exempt.

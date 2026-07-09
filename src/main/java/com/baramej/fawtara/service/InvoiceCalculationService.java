@@ -64,6 +64,7 @@ public class InvoiceCalculationService {
                     .itemName(dto.getItemName())
                     .itemDescription(dto.getItemDescription())
                     .itemType(dto.getItemType())
+                    .hsCode(dto.getHsCode())
                     .sellerItemId(dto.getSellerItemId())
                     .serviceTypeCode(dto.getServiceTypeCode())
                     .isicCode(dto.getIsicCode())
@@ -98,22 +99,21 @@ public class InvoiceCalculationService {
             String categoryCode = entry.getKey();
             List<InvoiceLine> categoryLines = entry.getValue();
 
-            // IBT-116  Sum of taxable amounts for this category
             BigDecimal taxableAmount = categoryLines.stream()
                     .map(InvoiceLine::getLineNetAmount)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                     .setScale(2, RoundingMode.HALF_UP);
 
-            // IBT-117  Sum of VAT amounts for this category
             BigDecimal taxAmount = categoryLines.stream()
-                    .map(l -> l.getVatAmount() != null
-                            ? l.getVatAmount()
-                            : BigDecimal.ZERO)
+                    .map(l -> l.getVatAmount() != null ? l.getVatAmount() : BigDecimal.ZERO)
                     .reduce(BigDecimal.ZERO, BigDecimal::add)
                     .setScale(2, RoundingMode.HALF_UP);
 
-            // Get VAT rate from first line in category
             BigDecimal vatRate = categoryLines.get(0).getVatRate();
+
+            // NEW — carry exemption reason from first line in category
+            String exemptionReasonCode = categoryLines.get(0).getVatExemptionReasonCode();
+            String exemptionReasonText = categoryLines.get(0).getVatExemptionReasonText();
 
             breakdown.add(InvoiceVatBreakdown.builder()
                     .invoiceUuid(invoiceUuid)
@@ -121,6 +121,8 @@ public class InvoiceCalculationService {
                     .vatRate(vatRate)
                     .taxableAmount(taxableAmount)
                     .taxAmount(taxAmount)
+                    .exemptionReasonCode(exemptionReasonCode)
+                    .exemptionReasonText(exemptionReasonText)
                     .build());
         }
 
