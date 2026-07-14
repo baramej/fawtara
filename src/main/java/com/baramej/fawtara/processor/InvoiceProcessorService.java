@@ -50,7 +50,7 @@ public class InvoiceProcessorService {
     private final SchematronStage schematronStage;
     private final XmlSigningStage xmlSigningStage;
     private final QrCodeStage qrCodeStage;
-    private final MockOtaStage mockOtaStage;
+    private final OtaAs4Stage otaAs4Stage;
     private final InvoiceStatusService invoiceStatusService;
 
 
@@ -147,7 +147,7 @@ public class InvoiceProcessorService {
 
         // ── Stage 8 — OTA submission ──────────────────────────────
         log.info("Stage 8 — OTA submission — uuid: {}", invoiceUuid);
-        mockOtaStage.execute(ctx);
+        otaAs4Stage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
             return;

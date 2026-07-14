@@ -42,7 +42,7 @@ public class TddBuilderService {
             "urn:peppol:bis:taxreporting";
 
     private static final String TDD_NAMESPACE =
-            "urn:peppol:schema:omtaxdata:1.0";
+            "urn:peppol:schema:om-taxdata:1.0";
 
     /**
      * Build TDD XML for a cleared invoice.

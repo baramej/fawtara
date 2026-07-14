@@ -79,12 +79,27 @@
 			</dependency>
 			<dependency>
 				<groupId>com.helger.commons</groupId>
+				<artifactId>ph-security</artifactId>
+				<version>12.1.5</version>
+			</dependency>
+			<dependency>
+				<groupId>com.helger.commons</groupId>
 				<artifactId>ph-error</artifactId>
 				<version>12.1.5</version>
 			</dependency>
 			<dependency>
 				<groupId>com.helger.commons</groupId>
 				<artifactId>ph-jaxb-adapter</artifactId>
+				<version>12.1.5</version>
+			</dependency>
+			<dependency>
+				<groupId>com.helger.commons</groupId>
+				<artifactId>ph-xml</artifactId>
+				<version>12.1.5</version>
+			</dependency>
+			<dependency>
+				<groupId>com.helger.commons</groupId>
+				<artifactId>ph-jaxb</artifactId>
 				<version>12.1.5</version>
 			</dependency>
 		</dependencies>
@@ -116,6 +131,19 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-data-jpa</artifactId>
 		</dependency>
+
+		<dependency>
+			<groupId>com.helger.peppol</groupId>
+			<artifactId>peppol-smp-client</artifactId>
+			<version>12.3.9</version>
+		</dependency>
+
+		<dependency>
+			<groupId>com.helger.commons</groupId>
+			<artifactId>ph-security</artifactId>
+			<version>12.1.5</version>
+		</dependency>
+
 		<dependency>
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
@@ -142,11 +170,19 @@
 			<artifactId>spring-boot-starter-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+
 		<dependency>
 			<groupId>org.springframework.kafka</groupId>
 			<artifactId>spring-kafka-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+
+		<dependency>
+			<groupId>org.springframework</groupId>
+			<artifactId>spring-test</artifactId>
+			<scope>compile</scope>
+		</dependency>
+
 
 		<!-- phive-rules — Oman PINT-OM Schematron validation -->
 		<!-- pulls in ph-schematron automatically -->
@@ -160,7 +196,7 @@
 		<dependency>
 			<groupId>org.apache.santuario</groupId>
 			<artifactId>xmlsec</artifactId>
-			<version>4.0.2</version>
+			<version>4.0.3</version>
 		</dependency>
 
 		<!-- ZXing — QR code generation -->
@@ -216,6 +252,60 @@
 			<artifactId>kernel</artifactId>
 			<version>7.2.5</version>
 		</dependency>
+
+		<!-- phase4 — Peppol AS4 sending (C2→C3 and C2→C5) -->
+		<dependency>
+			<groupId>com.helger.phase4</groupId>
+			<artifactId>phase4-peppol-client</artifactId>
+			<version>4.3.0</version>
+		</dependency>
+
+
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-web</artifactId>
+		</dependency>
+
+		<dependency>
+			<groupId>com.helger.web</groupId>
+			<artifactId>ph-web</artifactId>
+			<version>10.1.8</version>
+		</dependency>
+
+		<!-- phase4 servlet — AS4 receiving endpoint (C3 role) -->
+		<dependency>
+			<groupId>com.helger.phase4</groupId>
+			<artifactId>phase4-peppol-servlet</artifactId>
+			<version>4.3.0</version>
+		</dependency>
+
+		<dependency>
+			<groupId>com.helger.phive</groupId>
+			<artifactId>phive-xml</artifactId>
+			<version>12.0.3</version>
+		</dependency>
+		<dependency>
+			<groupId>com.helger.web</groupId>
+			<artifactId>ph-servlet</artifactId>
+			<version>10.1.8</version>
+		</dependency>
+
+		<dependency>
+			<groupId>org.apache.httpcomponents.client5</groupId>
+			<artifactId>httpclient5</artifactId>
+			<version>5.4.1</version>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.httpcomponents.core5</groupId>
+			<artifactId>httpcore5</artifactId>
+			<version>5.3.1</version>
+		</dependency>
+		<dependency>
+			<groupId>org.apache.httpcomponents.core5</groupId>
+			<artifactId>httpcore5-h2</artifactId>
+			<version>5.3.1</version>
+		</dependency>
+
 
 
 
