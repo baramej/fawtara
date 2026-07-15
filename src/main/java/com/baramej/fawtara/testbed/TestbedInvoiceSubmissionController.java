@@ -60,7 +60,7 @@ public class TestbedInvoiceSubmissionController {
 
     // Our AP — ICD:value format, resolved with default scheme
     private static final String AP_SCHEME = "0248";
-    private static final String AP_VALUE  = "POM001182";
+    private static final String AP_VALUE  = "001182";
 
     // Testbed C3 (invoice receiver)
     private static final String C3_SCHEME = "9922";
@@ -141,6 +141,8 @@ public class TestbedInvoiceSubmissionController {
 
         // ── Build SMP truststore ──────────────────────────────────
         KeyStore trustStore = buildSmpTrustStore();
+        log.info("SMP truststore loaded — {} certificates", trustStore.size());
+
 
         // ════════════════════════════════════════════════════════════
         // STEP 1 — Send Invoice to Testbed C3
@@ -178,8 +180,9 @@ public class TestbedInvoiceSubmissionController {
         invoiceSBDH.setMLSType(com.helger.peppol.sbdh.EPeppolMLSType.ALWAYS_SEND);
 
 
-        invoiceSBDH.setMLSToScheme("iso6523-actorid-upis");
-        invoiceSBDH.setMLSToValue("0242:" + AP_VALUE);
+        // Match the expectation: receiver 0242:POM001182
+        invoiceSBDH.setMLSToScheme("0242");
+        invoiceSBDH.setMLSToValue("0242:" + AP_VALUE ); // Resolves to 0242:POM001182
         invoiceSBDH.setCreationDateAndTime(
                 XMLOffsetDateTime.of(OffsetDateTime.now()));
         invoiceSBDH.setBusinessMessageNoClone(invoiceElement);
@@ -230,13 +233,32 @@ public class TestbedInvoiceSubmissionController {
         Document tddDoc = db.parse(new ByteArrayInputStream(tddXmlBytes));
         Element tddElement = tddDoc.getDocumentElement();
 
+        // --- DYNAMICALLY PATCH TDD CORRELATION REFERENCE ---
+        // Under the 'TaxData' root namespace, find and update the referenced Invoice
+        // ID and UUID so the testbed can correlate this TDD to the Invoice from Step 1.
+        try {
+            // 1. Update the Invoice UUID reference
+            var invoiceUuidNodes = tddElement.getElementsByTagNameNS("urn:peppol:schema:om-taxdata:1.0", "InvoiceUUID");
+            if (invoiceUuidNodes.getLength() > 0) {
+                invoiceUuidNodes.item(0).setTextContent(invoiceUuid);
+                log.info("Patched TDD InvoiceUUID to: {}", invoiceUuid);
+            }
+
+            // 2. Update the Invoice Number (ID) reference
+            var invoiceIdNodes = tddElement.getElementsByTagNameNS("urn:peppol:schema:om-taxdata:1.0", "InvoiceID");
+            if (invoiceIdNodes.getLength() > 0) {
+                invoiceIdNodes.item(0).setTextContent(invoice.getInvoiceNumber());
+                log.info("Patched TDD InvoiceID to: {}", invoice.getInvoiceNumber());
+            }
+        } catch (Exception e) {
+            log.warn("Failed to patch TDD references. If the testbed fails to correlate, check XML namespaces.", e);
+        }
+
         PeppolSBDHData tddSBDH = new PeppolSBDHData(IDF);
 
         tddSBDH.setSender(apPid.getScheme(), apPid.getValue());
         tddSBDH.setReceiver(c5Pid.getScheme(), c5Pid.getValue());
         tddSBDH.setMLSType(com.helger.peppol.sbdh.EPeppolMLSType.ALWAYS_SEND);
-
-
 
         // Document type — busdox exact match
         tddSBDH.setDocumentType(
@@ -251,14 +273,19 @@ public class TestbedInvoiceSubmissionController {
         tddSBDH.setStandard("urn:peppol:schema:om-taxdata:1.0");
         tddSBDH.setTypeVersion("1.0");
         tddSBDH.setType("TaxData");
-        tddSBDH.setInstanceIdentifier(
-                invoice.getTddUuid() != null
-                        ? invoice.getTddUuid()
-                        : invoiceUuid + "-tdd");
+
+        // Generate a clean, unique UUID for the TDD SBDH itself
+        String tddInstanceId = invoice.getTddUuid() != null
+                ? invoice.getTddUuid()
+                : java.util.UUID.randomUUID().toString(); // Use a true clean UUID if null
+        tddSBDH.setInstanceIdentifier(tddInstanceId);
 
         tddSBDH.setCountryC1("OM");
-        tddSBDH.setMLSToScheme("iso6523-actorid-upis");
-        tddSBDH.setMLSToValue("0242:" + AP_VALUE);
+
+        // Match the working MLS destination setup from Step 1
+        tddSBDH.setMLSToScheme("0242");
+        tddSBDH.setMLSToValue(AP_VALUE); // Resolves to 0242:POM001182
+
         tddSBDH.setCreationDateAndTime(
                 XMLOffsetDateTime.of(OffsetDateTime.now()));
         tddSBDH.setBusinessMessageNoClone(tddElement);

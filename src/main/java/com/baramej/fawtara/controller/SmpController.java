@@ -24,7 +24,7 @@ public class SmpController {
             smpClient.registerAp();
             return ResponseEntity.ok(Map.of(
                     "status", "registered",
-                    "participantId", "0248:POM001182",
+                    "participantId", "0242:POM001182",
                     "docTypes", "Invoice, CreditNote, MLS"
             ));
         }).subscribeOn(Schedulers.boundedElastic());

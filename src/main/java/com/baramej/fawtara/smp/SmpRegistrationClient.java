@@ -36,7 +36,7 @@ public class SmpRegistrationClient {
 
     // Our AP participant
     private static final String AP_SCHEME  = "iso6523-actorid-upis";
-    private static final String AP_PID     = "0248:POM001182";
+    private static final String AP_PID     = "0242:POM001182";
 
     // Document type identifiers
     private static final String DOCTYPE_INVOICE =
