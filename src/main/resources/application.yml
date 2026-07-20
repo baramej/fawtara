@@ -1,4 +1,7 @@
 spring:
+  servlet:
+    multipart:
+      enabled: false
   application:
     name: fawtara
 
@@ -62,7 +65,7 @@ fawtara:
       sml-url: "https://smp-test.peppol.org"
 
     # ngrok public URL — your AS4 receiving endpoint
-      ap-endpoint-url: "https://anointer-wanted-yo-yo.ngrok-free.dev/as4"
+      ap-endpoint-url: "https://as4.baramej.io/as4"
 
     # OTA test SMP URL
       smp-url: "https://test-smp.fawtara.gov.om"

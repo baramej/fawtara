@@ -133,9 +133,10 @@ public class TestbedSbdhSenderController {
 
         if (errorCount > 0) {
             log.warn("Document has {} Schematron error(s) — " +
-                    "NOT sending to Testbed: {}", errorCount, filePath);
-            return "⏭ SKIPPED — Invalid document (" + errorCount +
-                    " Schematron error(s)) — correct AP behaviour";
+                            "sending anyway (testbed transport test, not content-gated): {}",
+                    errorCount, filePath);
+        } else {
+            log.info("Schematron PASSED — sending to Testbed");
         }
 
         log.info("Schematron PASSED — sending to Testbed");
@@ -164,7 +165,7 @@ public class TestbedSbdhSenderController {
                         .smpClient(smpClient)
                         .senderPartyID("POM001182")
                         .countryC1("OM")
-                        .checkReceiverAPCertificate(false)
+                        .checkReceiverAPCertificate(true)
                         .signalMsgConsumer(
                                 (Ebms3SignalMessage signalMsg,
                                  IAS4IncomingMessageMetadata meta,

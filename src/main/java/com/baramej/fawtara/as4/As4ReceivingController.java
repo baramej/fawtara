@@ -38,8 +38,9 @@ public class As4ReceivingController {
             WebScopeManager.onGlobalBegin(
                     new org.springframework.mock.web.MockServletContext());
             AS4ServerInitializer.initAS4Server();
-            Phase4PeppolDefaultReceiverConfiguration
-                    .setReceiverCheckEnabled(false);
+
+            Phase4PeppolDefaultReceiverConfiguration.setReceiverCheckEnabled(false);
+
             log.info("Phase4 4.3.0 AS4 server initialised — endpoint ready at /as4");
         } catch (Exception e) {
             log.error("Phase4 init failed: {}", e.getMessage(), e);
@@ -153,6 +154,9 @@ public class As4ReceivingController {
                 handler.setPModeResolver(
                         new com.helger.phase4.model.pmode.resolve
                                 .AS4DefaultPModeResolver("peppol"));
+                handler.setIncomingReceiverConfiguration(
+                        () -> "https://as4.baramej.io/as4"
+                );
                 handler.handleRequest(
                         new ByteArrayInputStream(requestBody),
                         headerMap,

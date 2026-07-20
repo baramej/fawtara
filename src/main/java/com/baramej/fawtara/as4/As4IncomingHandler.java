@@ -59,7 +59,7 @@ public class As4IncomingHandler
 
     /**
      * Called after the AS4 response message is sent back to C2.
-     * Use this for MLS (Message Level Status) handling.
+     * Use this for MLS (Message Level Status) handling
      */
     @Override
     public void processAS4ResponseMessage(
