@@ -36,7 +36,7 @@ public class SmpRegistrationClient {
 
     // Our AP participant
     private static final String AP_SCHEME  = "iso6523-actorid-upis";
-    private static final String AP_PID     = "0242:POM001182";
+    private static final String AP_PID = "0248:POM001182";
 
     // Document type identifiers
     private static final String DOCTYPE_INVOICE =
@@ -56,6 +56,16 @@ public class SmpRegistrationClient {
     private static final String PROCESS_BILLING = "urn:peppol:bis:billing";
     private static final String PROCESS_MLS     = "urn:peppol:edec:mls";
     private static final String PROCESS_SCHEME  = "cenbii-procid-ubl";
+
+    private static final String DOCTYPE_SELF_BILLING_INVOICE =
+            "peppol-doctype-wildcard::urn:oasis:names:specification:ubl:" +
+                    "schema:xsd:Invoice-2::Invoice##urn:peppol:pint:selfbilling-1@om-1::2.1";
+
+    private static final String DOCTYPE_SELF_BILLING_CREDIT_NOTE =
+            "peppol-doctype-wildcard::urn:oasis:names:specification:ubl:" +
+                    "schema:xsd:CreditNote-2::CreditNote##urn:peppol:pint:selfbilling-1@om-1::2.1";
+
+    private static final String PROCESS_SELF_BILLING = "urn:peppol:bis:selfbilling";
 
     @Value("${fawtara.peppol.ap-endpoint-url}")
     private String apEndpointUrl;
@@ -94,7 +104,17 @@ public class SmpRegistrationClient {
                 PROCESS_MLS, certBase64,
                 "Fawtara MLS ApplicationResponse");
 
-        log.info("AP registration complete — 3 document types registered");
+        // Register Self-Billing Invoice reception capability
+        registerDocumentType(client, DOCTYPE_SELF_BILLING_INVOICE,
+                PROCESS_SELF_BILLING, certBase64,
+                "Fawtara PINT-OM Self-Billing Invoice (AP)");
+
+        // Register Self-Billing Credit Note reception capability
+        registerDocumentType(client, DOCTYPE_SELF_BILLING_CREDIT_NOTE,
+                PROCESS_SELF_BILLING, certBase64,
+                "Fawtara PINT-OM Self-Billing Credit Note (AP)");
+
+        log.info("AP registration complete — 5 document types registered");
     }
 
     /**

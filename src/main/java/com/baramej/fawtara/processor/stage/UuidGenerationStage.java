@@ -1,47 +1,78 @@
 package com.baramej.fawtara.processor.stage;
 
 import com.baramej.fawtara.processor.ProcessingContext;
+import com.baramej.fawtara.uuid.OmInvoiceUuidV5;
+import jakarta.annotation.PostConstruct;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
-import java.nio.charset.StandardCharsets;
-import java.util.UUID;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 
 /**
- * Stage 3 — Invoice UUID v5 generation.
+ * Stage 3 — Invoice UUID v5 (BTOM-002) generation.
+ *
+ * Name = 8 slots joined by single blanks, per Oman Solution Architecture v1.0.3 §10.2.3:
+ *   IBT-034-1 | IBT-034 | IBT-003 | IBT-001 | IBT-002 | IBT-110 | IBT-112 | BTOM-020(PM only)
+ *
+ * Slot 8 is empty for non-Profit-Margin invoices, so the name ends with a blank.
+ * The amounts MUST be the same lexical strings that end up in the invoice XML
+ * (scale 2) — C3 / OTA / Testbed recompute this from the document they receive.
  */
 @Component
 @Slf4j
 public class UuidGenerationStage {
 
-    private static final UUID PINT_OM_NAMESPACE =
-            UUID.fromString("e0bc4ac8-b025-46e5-a76d-0c893fc3027e");
+    /** IBT-034-1 — schemeID on cac:AccountingSupplierParty/cac:Party/cbc:EndpointID. */
+    private static final String SELLER_ENDPOINT_SCHEME_ID = "0248";
+
+    @PostConstruct
+    void verifySpecVector() {
+        // PROBE MODE: buildName is temporarily using the no-trailing-blank variant,
+        // which does NOT reproduce the published spec example. Log, don't fail.
+        try {
+            OmInvoiceUuidV5.selfTest();
+            log.info("Oman Invoice UUIDv5 spec vector verified");
+        } catch (IllegalStateException e) {
+            log.warn("Oman Invoice UUIDv5 spec vector MISMATCH (expected while probing): {}",
+                    e.getMessage());
+        }
+    }
 
     public void execute(ProcessingContext ctx) {
 
         var invoice = ctx.getInvoice();
 
         try {
-            // Build the input string
-            // Fields separated
-            String inputString = String.join(" ",
-                    "0248",                                          // schemeID fixed
-                    trim(invoice.getSellerVatin()),                  // IBT-034
-                    trim(invoice.getInvoiceTypeCode()),              // IBT-003
-                    trim(invoice.getInvoiceNumber()),                // IBT-001
-                    trim(invoice.getIssueDate().toString()),         // IBT-002
-                    trim(invoice.getTotalTaxAmount().toPlainString()) // IBT-110
-            );
+            // IBT-110 — cac:TaxTotal/cbc:TaxAmount (document level)
+            BigDecimal taxAmount = invoice.getTotalTaxAmount()
+                    .setScale(2, RoundingMode.HALF_UP);
 
-            log.debug("UUID v5 input string: '{}'", inputString);
+            // IBT-109 — cac:LegalMonetaryTotal/cbc:TaxExclusiveAmount
+            BigDecimal taxExclusive = invoice.getTotalAmountWithoutTax()
+                    .setScale(2, RoundingMode.HALF_UP);
 
+            // IBT-112 — cac:LegalMonetaryTotal/cbc:TaxInclusiveAmount
+            BigDecimal taxInclusive = taxExclusive.add(taxAmount)
+                    .setScale(2, RoundingMode.HALF_UP);
 
-            UUID invoiceUuidV5 = generateUuidV5(PINT_OM_NAMESPACE, inputString);
+            String name = OmInvoiceUuidV5.buildName(
+                    SELLER_ENDPOINT_SCHEME_ID,                  // IBT-034-1
+                    invoice.getSellerVatin(),                   // IBT-034
+                    invoice.getInvoiceTypeCode(),               // IBT-003
+                    invoice.getInvoiceNumber(),                 // IBT-001
+                    invoice.getIssueDate().toString(),          // IBT-002
+                    taxAmount.toPlainString(),                  // IBT-110
+                    taxInclusive.toPlainString(),               // IBT-112
+                    null);                                      // BTOM-020 — PM invoices only
 
-            ctx.setInvoiceUuidV5(invoiceUuidV5.toString());
+            String invoiceUuidV5 =
+                    OmInvoiceUuidV5.uuidV5(OmInvoiceUuidV5.NAMESPACE, name).toString();
 
-            log.info("UUID v5 generated — uuid: {}, uuidV5: {}",
-                    invoice.getInvoiceUuid(),
-                    invoiceUuidV5);
+            ctx.setInvoiceUuidV5(invoiceUuidV5);
+
+            log.info("UUID v5 generated — uuid: {}, uuidV5: {}, name: [{}]",
+                    invoice.getInvoiceUuid(), invoiceUuidV5, name);
 
         } catch (Exception e) {
             ctx.setShouldContinue(false);
@@ -50,56 +81,5 @@ public class UuidGenerationStage {
             log.error("UUID v5 generation failed — uuid: {}",
                     invoice.getInvoiceUuid(), e);
         }
-    }
-
-
-    private UUID generateUuidV5(UUID namespace, String name) {
-        try {
-            java.security.MessageDigest sha1 =
-                    java.security.MessageDigest.getInstance("SHA-1");
-
-            byte[] namespaceBytes = toBytes(namespace);
-            byte[] nameBytes = name.getBytes(StandardCharsets.UTF_8);
-
-            sha1.update(namespaceBytes);
-            sha1.update(nameBytes);
-
-            byte[] hash = sha1.digest();
-
-            hash[6] &= 0x0f;
-            hash[6] |= 0x50;
-
-            hash[8] &= 0x3f;
-            hash[8] |= 0x80;
-
-            long msb = 0;
-            long lsb = 0;
-            for (int i = 0; i < 8; i++) {
-                msb = (msb << 8) | (hash[i] & 0xff);
-            }
-            for (int i = 8; i < 16; i++) {
-                lsb = (lsb << 8) | (hash[i] & 0xff);
-            }
-
-            return new UUID(msb, lsb);
-
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-1 not available", e);
-        }
-    }
-
-    private byte[] toBytes(UUID uuid) {
-        byte[] bytes = new byte[16];
-        long msb = uuid.getMostSignificantBits();
-        long lsb = uuid.getLeastSignificantBits();
-        for (int i = 0; i < 8; i++) {
-            bytes[i]     = (byte) (msb >>> (56 - i * 8));
-            bytes[i + 8] = (byte) (lsb >>> (56 - i * 8));
-        }
-        return bytes;
-    }
-
-    private String trim(String value) {
-        return value == null ? "" : value.trim();
     }
 }

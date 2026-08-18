@@ -38,7 +38,7 @@ public class BusinessValidationStage {
         // ── Invoice type ──────────────────────────────────────────
         if (inv.getInvoiceTypeCode() == null) {
             errors.add("Invoice type code is required");
-        } else if (!List.of("380", "381", "389")
+        } else if (!List.of("380", "381", "389", "261")
                 .contains(inv.getInvoiceTypeCode())) {
             errors.add("Invoice type code must be 380 (Tax Invoice), " +
                     "381 (Credit Note), or 389 (Self-Billing). " +
@@ -46,7 +46,7 @@ public class BusinessValidationStage {
         }
 
         // ── Credit note must reference original invoice ───────────
-        if ("381".equals(inv.getInvoiceTypeCode())) {
+        if ("381".equals(inv.getInvoiceTypeCode()) || "261".equals(inv.getInvoiceTypeCode())) {
             if (inv.getPrecedingInvoiceNumber() == null
                     || inv.getPrecedingInvoiceNumber().isBlank()) {
                 errors.add("IBR-17: Credit note (381) must reference " +

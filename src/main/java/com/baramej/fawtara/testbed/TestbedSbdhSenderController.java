@@ -21,7 +21,7 @@ import com.helger.phive.api.executorset.ValidationExecutorSetRegistry;
 import com.helger.phive.api.result.ValidationResult;
 import com.helger.phive.api.result.ValidationResultList;
 import com.helger.phive.api.validity.IValidityDeterminator;
-import com.helger.phive.peppol.PeppolValidationPintOM;
+import com.helger.phive.peppol.pint.PeppolValidationPintOM;
 import com.helger.phive.xml.source.IValidationSourceXML;
 import com.helger.phive.xml.source.ValidationSourceXML;
 import com.helger.smpclient.peppol.SMPClientReadOnly;
@@ -55,17 +55,23 @@ public class TestbedSbdhSenderController {
             INVOICE_VES;
     private static final IValidationExecutorSet<IValidationSourceXML>
             CREDIT_NOTE_VES;
+    private static final IValidationExecutorSet<IValidationSourceXML>
+            SB_INVOICE_VES;
+    private static final IValidationExecutorSet<IValidationSourceXML>
+            SB_CREDIT_NOTE_VES;
 
     static {
         ValidationExecutorSetRegistry<IValidationSourceXML> registry =
                 new ValidationExecutorSetRegistry<>();
         PeppolValidationPintOM.init(registry);
         INVOICE_VES = registry.getOfID(
-                PeppolValidationPintOM
-                        .VID_OPENPEPPOL_OM_PINT_INVOICE_1_0_0);
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_INVOICE_1_0_1);
         CREDIT_NOTE_VES = registry.getOfID(
-                PeppolValidationPintOM
-                        .VID_OPENPEPPOL_OM_PINT_CREDIT_NOTE_1_0_0);
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_CREDIT_NOTE_1_0_1);
+        SB_INVOICE_VES = registry.getOfID(
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_SB_INVOICE_1_0_1);
+        SB_CREDIT_NOTE_VES = registry.getOfID(
+                PeppolValidationPintOM.VID_OPENPEPPOL_OM_PINT_SB_CREDIT_NOTE_1_0_1);
     }
 
     @PostMapping("/testbed/send")
@@ -100,8 +106,17 @@ public class TestbedSbdhSenderController {
         log.info("Document type: {}", localName);
 
         // ── Pick executor set ─────────────────────────────────────
-        IValidationExecutorSet<IValidationSourceXML> executorSet =
-                isCreditNote ? CREDIT_NOTE_VES : INVOICE_VES;
+        String docTypeValue = sbdhData.getDocumentTypeAsIdentifier().getValue();
+        boolean isSelfBilling = docTypeValue != null && docTypeValue.contains("selfbilling-1@om-1");
+
+        log.info("isSelfBilling: {}", isSelfBilling);
+
+        IValidationExecutorSet<IValidationSourceXML> executorSet;
+        if (isSelfBilling) {
+            executorSet = isCreditNote ? SB_CREDIT_NOTE_VES : SB_INVOICE_VES;
+        } else {
+            executorSet = isCreditNote ? CREDIT_NOTE_VES : INVOICE_VES;
+        }
 
         if (executorSet == null) {
             log.error("Executor set not found for: {}", localName);
@@ -132,11 +147,9 @@ public class TestbedSbdhSenderController {
         }
 
         if (errorCount > 0) {
-            log.warn("Document has {} Schematron error(s) — " +
-                            "sending anyway (testbed transport test, not content-gated): {}",
+            log.warn("Document has {} Schematron error(s) — REJECTING, not sending: {}",
                     errorCount, filePath);
-        } else {
-            log.info("Schematron PASSED — sending to Testbed");
+            return "❌ REJECTED — " + errorCount + " Schematron error(s), not sent";
         }
 
         log.info("Schematron PASSED — sending to Testbed");

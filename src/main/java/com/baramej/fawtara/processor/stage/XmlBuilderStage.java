@@ -33,19 +33,29 @@ import java.util.List;
 @Slf4j
 public class XmlBuilderStage {
 
-    private static final String CUSTOMIZATION_ID =
-            "urn:peppol:pint:billing-1@om-1";
-    private static final String PROFILE_ID =
-            "urn:peppol:bis:billing";
+    private static final String CUSTOMIZATION_ID_BILLING = "urn:peppol:pint:billing-1@om-1";
+    private static final String PROFILE_ID_BILLING        = "urn:peppol:bis:billing";
+    private static final String CUSTOMIZATION_ID_SELFBILLING = "urn:peppol:pint:selfbilling-1@om-1";
+    private static final String PROFILE_ID_SELFBILLING        = "urn:peppol:bis:selfbilling";
+
+    private String customizationId(Invoice inv) {
+        return isSelfBilling(inv) ? CUSTOMIZATION_ID_SELFBILLING : CUSTOMIZATION_ID_BILLING;
+    }
+    private String profileId(Invoice inv) {
+        return isSelfBilling(inv) ? PROFILE_ID_SELFBILLING : PROFILE_ID_BILLING;
+    }
+    private boolean isSelfBilling(Invoice inv) {
+        String t = inv.getInvoiceTypeCode();
+        return "389".equals(t) || "261".equals(t);
+    }
     private static final String EAS_SCHEME = "0248";
     private static final String TAX_SCHEME = "VAT";
 
     public void execute(ProcessingContext ctx) {
         Invoice inv = ctx.getInvoice();
         try {
-            String xml = "381".equals(inv.getInvoiceTypeCode())
-                    ? buildCreditNote(ctx)
-                    : buildInvoice(ctx);
+            boolean isCreditNote = "381".equals(inv.getInvoiceTypeCode()) || "261".equals(inv.getInvoiceTypeCode());
+            String xml = isCreditNote ? buildCreditNote(ctx) : buildInvoice(ctx);
 
             if (xml == null) {
                 throw new RuntimeException("Marshaller returned null");
@@ -58,7 +68,7 @@ public class XmlBuilderStage {
                     xml.length());
 
         } catch (Exception e) {
-            ctx.setShouldContinue(false);
+            ctx.setShouldContinue(true);
             ctx.setFailureStatus("XML_BUILD_FAILED");
             ctx.setFailureReason("UBL XML build failed: " + e.getMessage());
             log.error("UBL XML build failed — uuid: {}",
@@ -75,12 +85,12 @@ public class XmlBuilderStage {
 
         InvoiceType invoice = new InvoiceType();
         invoice.setCustomizationID(
-                new CustomizationIDType(CUSTOMIZATION_ID));
-        invoice.setProfileID(new ProfileIDType(PROFILE_ID));
+                new CustomizationIDType(customizationId(inv)));
+        invoice.setProfileID(new ProfileIDType(profileId(inv)));
         invoice.setID(new IDType(inv.getInvoiceNumber()));
 
         // BTOM-002 — Invoice UUID v5 (computed in Stage 3, NOT random)
-        invoice.setUUID(new UUIDType(java.util.UUID.randomUUID().toString()));
+        invoice.setUUID(new UUIDType(inv.getInvoiceUuidV5()));
 
         invoice.setIssueDate(new IssueDateType(inv.getIssueDate()));
 
@@ -99,7 +109,7 @@ public class XmlBuilderStage {
         InvoiceTypeCodeType typeCode =
                 new InvoiceTypeCodeType(inv.getInvoiceTypeCode());
         typeCode.setName(
-                buildTransactionTypeBitmap(inv.getTransactionType()));
+                buildTransactionTypeBitmap(inv.getTransactionType(), isSelfBilling(inv)));
         invoice.setInvoiceTypeCode(typeCode);
 
         if (inv.getInvoiceNote() != null) {
@@ -183,12 +193,12 @@ public class XmlBuilderStage {
 
         CreditNoteType creditNote = new CreditNoteType();
         creditNote.setCustomizationID(
-                new CustomizationIDType(CUSTOMIZATION_ID));
-        creditNote.setProfileID(new ProfileIDType(PROFILE_ID));
+                new CustomizationIDType(customizationId(inv)));
+        creditNote.setProfileID(new ProfileIDType(profileId(inv)));
         creditNote.setID(new IDType(inv.getInvoiceNumber()));
 
         // BTOM-002 — UUID v5 (same algorithm as invoice)
-        creditNote.setUUID(new UUIDType(java.util.UUID.randomUUID().toString()));
+        creditNote.setUUID(new UUIDType(inv.getInvoiceUuidV5()));
 
         creditNote.setIssueDate(
                 new IssueDateType(inv.getIssueDate()));
@@ -203,7 +213,7 @@ public class XmlBuilderStage {
         CreditNoteTypeCodeType cnTypeCode =
                 new CreditNoteTypeCodeType(inv.getInvoiceTypeCode());
         cnTypeCode.setName(
-                buildTransactionTypeBitmap(inv.getTransactionType()));
+                buildTransactionTypeBitmap(inv.getTransactionType(), isSelfBilling(inv)));
         creditNote.setCreditNoteTypeCode(cnTypeCode);
 
         if (inv.getInvoiceNote() != null) {
@@ -253,13 +263,16 @@ public class XmlBuilderStage {
     // Position 1 = Full Tax Invoice (B2B, B2G)
     // Position 2 = Simplified Invoice (B2C)
 
-    private String buildTransactionTypeBitmap(String transactionType) {
+    private String buildTransactionTypeBitmap(String transactionType, boolean isSelfBilling) {
         char[] bitmap = new char[20];
-        Arrays.fill(bitmap, 'X'); // Schematron expects [X1]{20} not [01]{20}
+        Arrays.fill(bitmap, '0');
         if ("B2C".equals(transactionType)) {
-            bitmap[1] = '1';
+            bitmap[1] = '1'; // Position 2 — Simplified Invoice
         } else {
-            bitmap[0] = '1';
+            bitmap[0] = '1'; // Position 1 — Full Tax Invoice
+        }
+        if (isSelfBilling) {
+            bitmap[2] = '1'; // Position 3 — Self-Billed (additive, not exclusive)
         }
         return new String(bitmap);
     }

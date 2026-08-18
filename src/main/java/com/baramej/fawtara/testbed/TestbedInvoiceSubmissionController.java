@@ -4,6 +4,7 @@ import com.baramej.fawtara.config.MinioProperties;
 import com.baramej.fawtara.entity.Invoice;
 import com.baramej.fawtara.repository.InvoiceRepository;
 import com.baramej.fawtara.storage.MinioService;
+import com.baramej.fawtara.tdd.TddSubmissionService;
 import com.helger.datetime.xml.XMLOffsetDateTime;
 import com.helger.peppol.sbdh.PeppolSBDHData;
 import com.helger.peppol.security.PeppolTrustedCA;
@@ -33,18 +34,6 @@ import java.security.KeyStore;
 import java.security.cert.X509Certificate;
 import java.time.OffsetDateTime;
 
-/**
- * Testbed Invoice Submission test case.
- *
- * Sends a cleared invoice + its TDD to the Testbed:
- *   Step 1: Invoice → 9922:OPTBCNTRLP1007 (Testbed C3)
- *   Step 2: TDD     → 0242:000006-TESTBED.3001 (Testbed C5)
- *
- * Usage:
- *   1. Submit invoice through normal pipeline → wait for CLEARED
- *   2. Start "Invoice Submission" test on testbed.peppol.org
- *   3. POST /testbed/submit-invoice/{invoiceUuid}
- */
 @RestController
 @RequiredArgsConstructor
 @Slf4j
@@ -54,25 +43,21 @@ public class TestbedInvoiceSubmissionController {
     private final InvoiceRepository invoiceRepository;
     private final MinioService minioService;
     private final MinioProperties minioProperties;
+    private final TddSubmissionService tddSubmissionService;   // ← added
 
     private static final PeppolIdentifierFactory IDF =
             PeppolIdentifierFactory.INSTANCE;
 
-    // Our AP — ICD:value format, resolved with default scheme
-    private static final String AP_SCHEME = "0248";
-    private static final String AP_VALUE  = "001182";
+    private static final String AP_SCHEME  = "0248";
+    private static final String AP_VALUE   = "POM001182";
+    private static final String AP_SEAT_ID = "POM001182";
+    private static final String MLS_VALUE  = "001182";
 
-    // Testbed C3 (invoice receiver)
     private static final String C3_SCHEME = "9922";
     private static final String C3_VALUE  = "OPTBCNTRLP1007";
 
-    // Testbed C5 (TDD receiver)
-    private static final String C5_SCHEME = "0242";
-    private static final String C5_VALUE  = "000006-TESTBED.3001";
-
-    // Processes
     private static final String PROCESS_BILLING = "urn:peppol:bis:billing";
-    private static final String PROCESS_TAX     = "urn:peppol:taxreporting";
+    private static final String PROCESS_SELFBILLING = "urn:peppol:bis:selfbilling";
     private static final String PROCESS_SCHEME  = "cenbii-procid-ubl";
 
     @PostMapping("/testbed/submit-invoice/{invoiceUuid}")
@@ -81,7 +66,6 @@ public class TestbedInvoiceSubmissionController {
 
         org.apache.xml.security.Init.init();
 
-        // ── Load invoice ──────────────────────────────────────────
         Invoice invoice = invoiceRepository
                 .findByInvoiceUuid(invoiceUuid)
                 .orElseThrow(() -> new ResponseStatusException(
@@ -101,29 +85,19 @@ public class TestbedInvoiceSubmissionController {
         log.info("Submitting to Testbed — uuid: {}, number: {}",
                 invoiceUuid, invoice.getInvoiceNumber());
 
-        // ── Build participant identifiers ─────────────────────────
-        // All PIDs must use the same factory method so the scheme
-        // resolves to iso6523-actorid-upis — this is what Phase4
-        // and SMPClientReadOnly expect.
         IParticipantIdentifier apPid = IDF
                 .createParticipantIdentifierWithDefaultScheme(
                         AP_SCHEME + ":" + AP_VALUE);
         IParticipantIdentifier c3Pid = IDF
                 .createParticipantIdentifierWithDefaultScheme(
                         C3_SCHEME + ":" + C3_VALUE);
-        IParticipantIdentifier c5Pid = IDF
-                .createParticipantIdentifierWithDefaultScheme(
-                        C5_SCHEME + ":" + C5_VALUE);
 
         if (apPid == null) return "❌ Failed to create AP participant identifier";
         if (c3Pid == null) return "❌ Failed to create C3 participant identifier";
-        if (c5Pid == null) return "❌ Failed to create C5 participant identifier";
 
         log.info("AP PID:  scheme={}, value={}", apPid.getScheme(), apPid.getValue());
         log.info("C3 PID:  scheme={}, value={}", c3Pid.getScheme(), c3Pid.getValue());
-        log.info("C5 PID:  scheme={}, value={}", c5Pid.getScheme(), c5Pid.getValue());
 
-        // ── Load documents from MinIO ─────────────────────────────
         byte[] invoiceXmlBytes = minioService.download(
                 invoice.getMinioXmlKey(),
                 minioProperties.getBucketXml());
@@ -134,18 +108,22 @@ public class TestbedInvoiceSubmissionController {
         log.info("Loaded invoice XML: {} bytes, TDD: {} bytes",
                 invoiceXmlBytes.length, tddXmlBytes.length);
 
-        // ── Build DOM document builder ────────────────────────────
         DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
         dbf.setNamespaceAware(true);
         DocumentBuilder db = dbf.newDocumentBuilder();
 
-        // ── Build SMP truststore ──────────────────────────────────
         KeyStore trustStore = buildSmpTrustStore();
         log.info("SMP truststore loaded — {} certificates", trustStore.size());
 
-
         // ════════════════════════════════════════════════════════════
         // STEP 1 — Send Invoice to Testbed C3
+        // SBDH instanceIdentifier now uses the SAME v5 UUID that appears
+        // inside the invoice's own cbc:UUID and in the TDD's
+        // ReportedDocument/UUID — matching the working reception flow,
+        // where all three references are structurally guaranteed to be
+        // the same value. Previously this was v4 ("back to v4"), while
+        // the invoice body + TDD reference used v5 — a mismatch that's
+        // the leading suspect for the TDD-side -5001 internal error.
         // ════════════════════════════════════════════════════════════
         log.info("Step 1 — Sending Invoice to C3 ({}:{})", C3_SCHEME, C3_VALUE);
 
@@ -154,35 +132,38 @@ public class TestbedInvoiceSubmissionController {
 
         PeppolSBDHData invoiceSBDH = new PeppolSBDHData(IDF);
 
-        // Use the resolved PID's scheme+value so PeppolSBDHData
-        // correctly stores the SenderID as a participant identifier
         invoiceSBDH.setSender(apPid.getScheme(), apPid.getValue());
         invoiceSBDH.setReceiver(c3Pid.getScheme(), c3Pid.getValue());
 
-        // Document type — wildcard exact match
+        String typeCode = invoice.getInvoiceTypeCode();
+        boolean isCreditNote  = "381".equals(typeCode) || "261".equals(typeCode);
+        boolean isSelfBilling = "389".equals(typeCode) || "261".equals(typeCode);
+
+        String customizationSuffix = isSelfBilling ? "selfbilling-1@om-1" : "billing-1@om-1";
+
         invoiceSBDH.setDocumentType(
                 IDF.createDocumentTypeIdentifier(
                         "peppol-doctype-wildcard",
-                        "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" +
-                                "::Invoice##urn:peppol:pint:billing-1@om-1::2.1"));
+                        isCreditNote
+                                ? "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2::CreditNote##urn:peppol:pint:" + customizationSuffix + "::2.1"
+                                : "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::Invoice##urn:peppol:pint:" + customizationSuffix + "::2.1"));
 
-        invoiceSBDH.setProcess(PROCESS_SCHEME, PROCESS_BILLING);
+        invoiceSBDH.setProcess(PROCESS_SCHEME, isSelfBilling ? PROCESS_SELFBILLING : PROCESS_BILLING);
 
 
-        // Mandatory SBDH envelope fields
-        invoiceSBDH.setStandard(
-                "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2");
+        invoiceSBDH.setStandard(isCreditNote
+                ? "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+                : "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2");
         invoiceSBDH.setTypeVersion("2.1");
-        invoiceSBDH.setType("Invoice");
-        invoiceSBDH.setInstanceIdentifier(invoiceUuid);
+        invoiceSBDH.setType(isCreditNote ? "CreditNote" : "Invoice");
+
+        log.info("Invoice UUID v5 from entity: {}", invoice.getInvoiceUuidV5());
+        invoiceSBDH.setInstanceIdentifier(invoice.getInvoiceUuidV5());   // ← changed from invoiceUuid (v4)
 
         invoiceSBDH.setCountryC1("OM");
         invoiceSBDH.setMLSType(com.helger.peppol.sbdh.EPeppolMLSType.ALWAYS_SEND);
-
-
-        // Match the expectation: receiver 0242:POM001182
         invoiceSBDH.setMLSToScheme("0242");
-        invoiceSBDH.setMLSToValue("0242:" + AP_VALUE ); // Resolves to 0242:POM001182
+        invoiceSBDH.setMLSToValue("0242:" + MLS_VALUE);
         invoiceSBDH.setCreationDateAndTime(
                 XMLOffsetDateTime.of(OffsetDateTime.now()));
         invoiceSBDH.setBusinessMessageNoClone(invoiceElement);
@@ -199,7 +180,7 @@ public class TestbedInvoiceSubmissionController {
                         .payloadAndMetadata(invoiceSBDH)
                         .receiverParticipantID(c3Pid)
                         .smpClient(smpC3)
-                        .senderPartyID(AP_VALUE)
+                        .senderPartyID(AP_SEAT_ID)
                         .countryC1("OM")
                         .checkReceiverAPCertificate(false)
                         .signalMsgConsumer(
@@ -209,10 +190,17 @@ public class TestbedInvoiceSubmissionController {
                                     if (sig.getError() != null
                                             && !sig.getError().isEmpty()) {
                                         sig.getError().forEach(e ->
-                                                log.error("Invoice MLS error — " +
-                                                                "code: {}, detail: {}",
+                                                log.error("Invoice MLS error — code: {}, detail: {}, " +
+                                                                "category: {}, origin: {}, " +
+                                                                "refToMessageInError: {}, description: {}, " +
+                                                                "shortDescription: {}",
                                                         e.getErrorCode(),
-                                                        e.getErrorDetail()));
+                                                        e.getErrorDetail(),
+                                                        e.getCategory(),
+                                                        e.getOrigin(),
+                                                        e.getRefToMessageInError(),
+                                                        e.getDescription() != null ? e.getDescription().getValue() : null,
+                                                        e.getShortDescription()));
                                     } else {
                                         log.info("Invoice MLS receipt OK ✅");
                                     }
@@ -225,111 +213,49 @@ public class TestbedInvoiceSubmissionController {
             return "❌ Invoice send FAILED: " + invoiceResult;
         }
 
+        log.info("Waiting 5s for testbed to commit invoice before sending TDD...");
+        Thread.sleep(5000);
+
         // ════════════════════════════════════════════════════════════
         // STEP 2 — Send TDD to Testbed C5
+        // Now delegates to TddSubmissionService — the exact same path
+        // proven working by the "Invoice reception" test — instead of
+        // a separately hand-rolled AS4 send. Any future fix to that
+        // path now applies to both flows automatically.
         // ════════════════════════════════════════════════════════════
-        log.info("Step 2 — Sending TDD to C5 ({}:{})", C5_SCHEME, C5_VALUE);
+        log.info("Step 2 — Sending TDD to C5 via TddSubmissionService");
 
         Document tddDoc = db.parse(new ByteArrayInputStream(tddXmlBytes));
         Element tddElement = tddDoc.getDocumentElement();
 
-        // --- DYNAMICALLY PATCH TDD CORRELATION REFERENCE ---
-        // Under the 'TaxData' root namespace, find and update the referenced Invoice
-        // ID and UUID so the testbed can correlate this TDD to the Invoice from Step 1.
-        try {
-            // 1. Update the Invoice UUID reference
-            var invoiceUuidNodes = tddElement.getElementsByTagNameNS("urn:peppol:schema:om-taxdata:1.0", "InvoiceUUID");
-            if (invoiceUuidNodes.getLength() > 0) {
-                invoiceUuidNodes.item(0).setTextContent(invoiceUuid);
-                log.info("Patched TDD InvoiceUUID to: {}", invoiceUuid);
-            }
+        javax.xml.transform.TransformerFactory tf =
+                javax.xml.transform.TransformerFactory.newInstance();
+        java.io.StringWriter sw = new java.io.StringWriter();
+        tf.newTransformer().transform(
+                new javax.xml.transform.dom.DOMSource(tddElement),
+                new javax.xml.transform.stream.StreamResult(sw));
+        String tddXml = sw.toString();
 
-            // 2. Update the Invoice Number (ID) reference
-            var invoiceIdNodes = tddElement.getElementsByTagNameNS("urn:peppol:schema:om-taxdata:1.0", "InvoiceID");
-            if (invoiceIdNodes.getLength() > 0) {
-                invoiceIdNodes.item(0).setTextContent(invoice.getInvoiceNumber());
-                log.info("Patched TDD InvoiceID to: {}", invoice.getInvoiceNumber());
-            }
-        } catch (Exception e) {
-            log.warn("Failed to patch TDD references. If the testbed fails to correlate, check XML namespaces.", e);
-        }
-
-        PeppolSBDHData tddSBDH = new PeppolSBDHData(IDF);
-
-        tddSBDH.setSender(apPid.getScheme(), apPid.getValue());
-        tddSBDH.setReceiver(c5Pid.getScheme(), c5Pid.getValue());
-        tddSBDH.setMLSType(com.helger.peppol.sbdh.EPeppolMLSType.ALWAYS_SEND);
-
-        // Document type — busdox exact match
-        tddSBDH.setDocumentType(
-                IDF.createDocumentTypeIdentifier(
-                        "busdox-docid-qns",
-                        "urn:peppol:schema:om-taxdata:1.0" +
-                                "::TaxData##urn:peppol:taxdata:om-1::1.0"));
-
-        tddSBDH.setProcess(PROCESS_SCHEME, PROCESS_TAX);
-
-        // Mandatory SBDH envelope fields
-        tddSBDH.setStandard("urn:peppol:schema:om-taxdata:1.0");
-        tddSBDH.setTypeVersion("1.0");
-        tddSBDH.setType("TaxData");
-
-        // Generate a clean, unique UUID for the TDD SBDH itself
         String tddInstanceId = invoice.getTddUuid() != null
                 ? invoice.getTddUuid()
-                : java.util.UUID.randomUUID().toString(); // Use a true clean UUID if null
-        tddSBDH.setInstanceIdentifier(tddInstanceId);
+                : java.util.UUID.randomUUID().toString();
 
-        tddSBDH.setCountryC1("OM");
+        log.info("TDD being sent (post-DOM-parse):\n{}", tddXml);
+        log.info("TDD instanceId: {}", tddInstanceId);
 
-        // Match the working MLS destination setup from Step 1
-        tddSBDH.setMLSToScheme("0242");
-        tddSBDH.setMLSToValue(AP_VALUE); // Resolves to 0242:POM001182
-
-        tddSBDH.setCreationDateAndTime(
-                XMLOffsetDateTime.of(OffsetDateTime.now()));
-        tddSBDH.setBusinessMessageNoClone(tddElement);
-
-        SMPClientReadOnly smpC5 = new SMPClientReadOnly(
-                PeppolNaptrURLProvider.INSTANCE,
-                c5Pid,
-                ESML.DIGIT_TEST);
-        smpC5.setTrustStore(trustStore);
-
-        EAS4UserMessageSendResult tddResult =
-                Phase4PeppolSender.sbdhBuilder()
-                        .cryptoFactory(as4CryptoFactory)
-                        .payloadAndMetadata(tddSBDH)
-                        .receiverParticipantID(c5Pid)
-                        .smpClient(smpC5)
-                        .senderPartyID(AP_VALUE)
-                        .countryC1("OM")
-                        .checkReceiverAPCertificate(false)
-                        .signalMsgConsumer(
-                                (Ebms3SignalMessage sig,
-                                 IAS4IncomingMessageMetadata meta,
-                                 IAS4IncomingMessageState state) -> {
-                                    if (sig.getError() != null
-                                            && !sig.getError().isEmpty()) {
-                                        sig.getError().forEach(e ->
-                                                log.error("TDD MLS error — " +
-                                                                "code: {}, detail: {}",
-                                                        e.getErrorCode(),
-                                                        e.getErrorDetail()));
-                                    } else {
-                                        log.info("TDD MLS receipt OK ✅");
-                                    }
-                                })
-                        .sendMessageAndCheckForReceipt();
-
-        log.info("TDD send result: {}", tddResult);
-
-        if (!tddResult.isSuccess()) {
-            return "✅ Invoice sent OK — TDD FAILED: " + tddResult;
+        boolean tddSent;
+        try {
+            tddSent = tddSubmissionService.sendTddToTaxAuthority(tddXml, tddInstanceId);
+        } catch (Exception e) {
+            log.error("TDD send threw exception — message: {}", e.getMessage(), e);
+            return "✅ Invoice sent OK — TDD send threw exception: " + e.getMessage();
         }
 
-        return "✅ SUCCESS — Invoice: " + invoiceResult
-                + " | TDD: " + tddResult;
+        if (!tddSent) {
+            return "✅ Invoice sent OK — TDD FAILED";
+        }
+
+        return "✅ SUCCESS — Invoice: " + invoiceResult + " | TDD: sent OK";
     }
 
     private KeyStore buildSmpTrustStore() throws Exception {

@@ -45,8 +45,8 @@ public class InvoiceRequest {
      */
     @NotBlank(message = "Invoice type code is required")
     @Pattern(
-            regexp = "^(380|381|384|389)$",
-            message = "Invoice type code must be one of: 380, 381, 384, 389"
+            regexp = "^(380|381|384|389|261)$",
+            message = "Invoice type code must be one of: 380, 381, 384, 389, 261"
     )
     private String invoiceTypeCode;
 

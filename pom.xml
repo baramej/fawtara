@@ -189,7 +189,12 @@
 		<dependency>
 			<groupId>com.helger.phive.rules</groupId>
 			<artifactId>phive-rules-peppol</artifactId>
-			<version>4.3.9</version>
+			<version>4.4.2</version>
+		</dependency>
+		<dependency>
+			<groupId>com.helger.phive.rules</groupId>
+			<artifactId>phive-rules-peppol-pint</artifactId>
+			<version>4.4.2</version>
 		</dependency>
 
 		<!-- Apache Santuario — XMLDSig signing -->

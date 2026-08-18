@@ -155,7 +155,7 @@ public class As4ReceivingController {
                         new com.helger.phase4.model.pmode.resolve
                                 .AS4DefaultPModeResolver("peppol"));
                 handler.setIncomingReceiverConfiguration(
-                        () -> "https://as4.baramej.io/as4"
+                        () -> "https://anointer-wanted-yo-yo.ngrok-free.dev/as4"
                 );
                 handler.handleRequest(
                         new ByteArrayInputStream(requestBody),
