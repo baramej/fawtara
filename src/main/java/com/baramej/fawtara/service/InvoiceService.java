@@ -5,9 +5,11 @@ import com.baramej.fawtara.entity.*;
 import com.baramej.fawtara.repository.*;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.http.HttpStatus;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 import java.math.BigDecimal;
@@ -27,40 +29,33 @@ public class InvoiceService {
     private final InvoiceCalculationService calculationService;
     private final KafkaTemplate<String, String> kafkaTemplate;
 
-    /**
-     * Accept an invoice from C1.
-     * Saves to PostgreSQL and publishes to Kafka.
-     * Returns UUID immediately without waiting for processing.
-     */
     @Transactional
-    public Mono<InvoiceResponse> accept(InvoiceRequest request) {
+    public Mono<InvoiceResponse> accept(InvoiceRequest request, Client client) {
 
         return Mono.fromCallable(() -> {
 
-            // 1. Generate internal tracking UUID
             String invoiceUuid = UUID.randomUUID().toString();
 
-
-            log.info("Invoice received — number: {}, type: {}, seller: {}, uuid: {}",
+            log.info("Invoice received — number: {}, type: {}, seller: {}, uuid: {}, client: {}",
                     request.getInvoiceNumber(),
                     request.getInvoiceTypeCode(),
                     request.getSellerVatin(),
-                    invoiceUuid);
+                    invoiceUuid,
+                    client != null ? client.getClientId() : "anonymous");
 
-            // 2. Handle B2C defaults
-            //    If buyer is a consumer, C2 fills fixed values
+            // Handle B2C defaults
             String buyerName = request.getBuyerName();
             String buyerVatin = request.getBuyerVatin();
             String buyerCountryCode = null;
 
             if ("B2C".equals(request.getTransactionType())) {
                 if (buyerName == null || buyerName.isBlank()) {
-                    buyerName = "General customer"; // IBT-044 B2C fixed
+                    buyerName = "General customer";
                 }
                 if (buyerVatin == null || buyerVatin.isBlank()) {
-                    buyerVatin = "997770000099"; // IBT-049 B2C dummy PID
+                    buyerVatin = "997770000099";
                 }
-                buyerCountryCode = "OM"; // IBT-055 B2C fixed
+                buyerCountryCode = "OM";
             } else {
                 buyerCountryCode = request.getBuyerAddress() != null
                         ? request.getBuyerAddress().getCountryCode()
@@ -75,7 +70,6 @@ public class InvoiceService {
                 }
             }
 
-            // 3. Build line entities and calculate totals
             List<InvoiceLine> lines = calculationService
                     .buildLines(invoiceUuid, request.getLines());
 
@@ -85,11 +79,14 @@ public class InvoiceService {
             Map<String, BigDecimal> totals = calculationService
                     .calculateTotals(lines, vatBreakdown);
 
-            // 4. Build and save the Invoice entity
             Invoice invoice = Invoice.builder()
                     .invoiceUuid(invoiceUuid)
                     .invoiceNumber(request.getInvoiceNumber())
                     .companyVatin(request.getSellerVatin())
+                    // ── Client scoping ────────────────────────────
+                    .clientId(client != null ? client.getClientId() : null)
+                    .environment(client != null ? "PRODUCTION" : "PRODUCTION")
+                    // ─────────────────────────────────────────────
                     .invoiceTypeCode(request.getInvoiceTypeCode())
                     .transactionType(request.getTransactionType())
                     .issueDate(LocalDate.parse(request.getIssueDate()))
@@ -104,7 +101,6 @@ public class InvoiceService {
                     .contractReference(request.getContractReference())
                     .purchaseOrderRef(request.getPurchaseOrderReference())
                     .invoiceNote(request.getInvoiceNote())
-                    // Seller
                     .sellerName(request.getSellerName())
                     .sellerTradingName(request.getSellerTradingName())
                     .sellerVatin(request.getSellerVatin())
@@ -119,7 +115,6 @@ public class InvoiceService {
                     .sellerContactPhone(request.getSellerContactPhone())
                     .sellerContactEmail(request.getSellerContactEmail())
                     .sellerUuid(sellerUuid)
-                    // Buyer
                     .buyerName(buyerName)
                     .buyerVatin(buyerVatin)
                     .buyerTrn(request.getBuyerTrn())
@@ -137,7 +132,6 @@ public class InvoiceService {
                     .buyerContactName(request.getBuyerContactName())
                     .buyerContactPhone(request.getBuyerContactPhone())
                     .buyerContactEmail(request.getBuyerContactEmail())
-                    // Preceding invoice (credit notes)
                     .precedingInvoiceNumber(request.getPrecedingInvoice() != null
                             ? request.getPrecedingInvoice().getPrecedingInvoiceNumber() : null)
                     .precedingInvoiceUuid(request.getPrecedingInvoice() != null
@@ -147,20 +141,16 @@ public class InvoiceService {
                     .precedingInvoiceDate(request.getPrecedingInvoice() != null
                             && request.getPrecedingInvoice().getPrecedingInvoiceDate() != null
                             ? LocalDate.parse(request.getPrecedingInvoice().getPrecedingInvoiceDate()) : null)
-                    // Delivery
                     .actualDeliveryDate(request.getActualDeliveryDate() != null
                             ? LocalDate.parse(request.getActualDeliveryDate()) : null)
                     .deliverToPartyName(request.getDeliverToPartyName())
-                    // Oman specific
                     .customsDeclarationNumber(request.getCustomsDeclarationNumber())
                     .incoterms(request.getIncoterms())
-                    // Payment
                     .paymentMeansCode(request.getPaymentMeans() != null
                             ? request.getPaymentMeans().getPaymentMeansCode() : null)
                     .paymentAccountId(request.getPaymentMeans() != null
                             ? request.getPaymentMeans().getPaymentAccountId() : null)
                     .paymentTerms(request.getPaymentTerms())
-                    // Calculated totals
                     .sumOfLineNetAmounts(totals.get("sumOfLines"))
                     .totalAmountWithoutTax(totals.get("totalWithoutTax"))
                     .totalTaxAmount(totals.get("totalTax"))
@@ -170,28 +160,20 @@ public class InvoiceService {
                     .build();
 
             invoiceRepository.save(invoice);
-
-            // 5. Save line items
             invoiceLineRepository.saveAll(lines);
-
-            // 6. Save VAT breakdown
             vatBreakdownRepository.saveAll(vatBreakdown);
 
-            log.info("Invoice saved to DB — uuid: {}, lines: {}, vat categories: {}",
-                    invoiceUuid,
-                    lines.size(),
-                    vatBreakdown.size());
+            log.info("Invoice saved — uuid: {}, lines: {}, client: {}",
+                    invoiceUuid, lines.size(),
+                    client != null ? client.getClientId() : "anonymous");
 
-            // 7. Publish to Kafka
             kafkaTemplate.send(
                     "invoices.submitted",
-                    request.getSellerVatin(), // partition key = tenant
-                    invoiceUuid
-            );
+                    request.getSellerVatin(),
+                    invoiceUuid);
 
             log.info("Invoice published to Kafka — uuid: {}", invoiceUuid);
 
-            // 8. Return immediately to client
             return InvoiceResponse.builder()
                     .invoiceUuid(invoiceUuid)
                     .status("QUEUED")
@@ -202,12 +184,42 @@ public class InvoiceService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    public Mono<InvoiceResponse> getStatus(String invoiceUuid, Client client) {
+        return Mono.fromCallable(() -> {
+
+            Invoice invoice = invoiceRepository
+                    .findByInvoiceUuid(invoiceUuid)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND,
+                            "Invoice not found: " + invoiceUuid));
+
+            // Non-admin clients can only see their own invoices
+            if (client != null
+                    && !"BARAMEJ_ADMIN".equals(client.getVatin())
+                    && !client.getClientId().equals(invoice.getClientId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN,
+                        "Access denied to invoice: " + invoiceUuid);
+            }
+
+            return InvoiceResponse.builder()
+                    .invoiceUuid(invoice.getInvoiceUuid())
+                    .status(invoice.getStatus())
+                    .receivedAt(invoice.getCreatedAt()
+                            .toInstant(java.time.ZoneOffset.UTC))
+                    .message("Invoice status: " + invoice.getStatus())
+                    .errorDetail(invoice.getErrorDetail())
+                    .build();
+
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
     private static final UUID SELLER_NAMESPACE =
-            UUID.fromString("e0bc4ac8-b025-46e5-a76d-0c893fc3027e"); // same PINT-OM namespace as UuidGenerationStage
+            UUID.fromString("e0bc4ac8-b025-46e5-a76d-0c893fc3027e");
 
     private String generateSellerUuid(String sellerVatin) {
         try {
-            java.security.MessageDigest sha1 = java.security.MessageDigest.getInstance("SHA-1");
+            java.security.MessageDigest sha1 =
+                    java.security.MessageDigest.getInstance("SHA-1");
             byte[] namespaceBytes = new byte[16];
             long msb = SELLER_NAMESPACE.getMostSignificantBits();
             long lsb = SELLER_NAMESPACE.getLeastSignificantBits();
@@ -230,28 +242,5 @@ public class InvoiceService {
         } catch (java.security.NoSuchAlgorithmException e) {
             throw new RuntimeException("SHA-1 not available", e);
         }
-    }
-
-    /**
-     * Get current status of an invoice by UUID.
-     */
-    public Mono<InvoiceResponse> getStatus(String invoiceUuid) {
-
-        return Mono.fromCallable(() ->
-                invoiceRepository.findByInvoiceUuid(invoiceUuid)
-                        .map(invoice -> InvoiceResponse.builder()
-                                .invoiceUuid(invoice.getInvoiceUuid())
-                                .status(invoice.getStatus())
-                                .receivedAt(invoice.getCreatedAt()
-                                        .toInstant(java.time.ZoneOffset.UTC))
-                                .message("Invoice status: " + invoice.getStatus())
-                                .errorDetail(invoice.getErrorDetail())
-                                .build())
-                        .orElse(InvoiceResponse.builder()
-                                .invoiceUuid(invoiceUuid)
-                                .status("NOT_FOUND")
-                                .message("Invoice not found")
-                                .build())
-        ).subscribeOn(Schedulers.boundedElastic());
     }
 }

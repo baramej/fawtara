@@ -17,4 +17,10 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
             String companyVatin,
             String status
     );
+
+    List<Invoice> findByClientId(String clientId);
+
+    List<Invoice> findByClientIdAndStatus(String clientId, String status);
+
+    List<Invoice> findByClientIdOrderByCreatedAtDesc(String clientId);
 }

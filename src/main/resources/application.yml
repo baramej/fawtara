@@ -51,7 +51,7 @@ fawtara:
     bucket-qr: ${MINIO_BUCKET_QR:fawtara-qr}
   odoo:
       url: ${ODOO_URL:http://localhost:8019}
-      database: ${ODOO_DB:fawtaratest}
+      database: ${ODOO_DB:testfawtara}
       username: ${ODOO_USERNAME:admin}
       password: ${ODOO_PASSWORD:admin}
       enabled: ${ODOO_ENABLED:false}

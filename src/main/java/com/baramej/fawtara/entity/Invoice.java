@@ -45,6 +45,14 @@ public class Invoice {
     @Column(name = "company_vatin", nullable = false)
     private String companyVatin;
 
+    /** Client ID — links invoice to the authenticated API client */
+    @Column(name = "client_id")
+    private String clientId;
+
+    /** Environment — PRODUCTION or SANDBOX */
+    @Column(name = "environment")
+    private String environment = "PRODUCTION";
+
     // ── Invoice header ────────────────────────────────────────────
 
     /** IBT-003 — Invoice type code: 380, 381, 384, 389 */
