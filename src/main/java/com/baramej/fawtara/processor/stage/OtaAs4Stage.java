@@ -2,50 +2,46 @@ package com.baramej.fawtara.processor.stage;
 
 import com.baramej.fawtara.entity.Invoice;
 import com.baramej.fawtara.processor.ProcessingContext;
+import com.baramej.fawtara.tdd.TddSubmissionService;
+import com.helger.datetime.xml.XMLOffsetDateTime;
+import com.helger.peppol.sbdh.EPeppolMLSType;
+import com.helger.peppol.sbdh.PeppolSBDHData;
+import com.helger.peppol.security.PeppolTrustedCA;
+import com.helger.peppol.sml.ESML;
 import com.helger.peppolid.IParticipantIdentifier;
 import com.helger.peppolid.factory.PeppolIdentifierFactory;
 import com.helger.phase4.crypto.IAS4CryptoFactory;
+import com.helger.phase4.ebms3header.Ebms3SignalMessage;
+import com.helger.phase4.incoming.IAS4IncomingMessageMetadata;
+import com.helger.phase4.incoming.IAS4IncomingMessageState;
 import com.helger.phase4.peppol.Phase4PeppolSender;
 import com.helger.phase4.sender.EAS4UserMessageSendResult;
 import com.helger.smpclient.peppol.SMPClientReadOnly;
+import com.helger.smpclient.url.PeppolNaptrURLProvider;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
 
-import java.net.URI;
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+import java.security.cert.X509Certificate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * Stage 8 — Real AS4 OTA Submission.
+ * Stage 8 — Real AS4 submission to the Peppol network.
  *
- * Sends the signed invoice XML to the OTA via Peppol AS4.
+ * Looks up the buyer's AP via SMP DNS (NAPTR), then sends
+ * the signed invoice via AS4. No hardcoded endpoints.
  *
- * What this does:
- *   1. Looks up the OTA's C3 endpoint from the OTA SMP
- *   2. Wraps the signed XML in a Peppol SBDH envelope
- *   3. Sends via AS4 using the G3 certificate
- *   4. Returns the clearance ID from the AS4 response
- *
- * Document Type Identifiers per Oman spec:
- *   Invoice 380:
- *     urn:oasis:names:specification:ubl:schema:xsd:Invoice-2::
- *     Invoice##urn:peppol:pint:billing-1@om-1::2.1
- *
- *   Credit Note 381:
- *     urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2::
- *     CreditNote##urn:peppol:pint:billing-1@om-1::2.1
- *
- * Process Identifier:
- *   urn:peppol:bis:billing
- *
- * Sender Participant ID (C1/C2):
- *   0230:{sellerVATIN}   e.g. 0230:OM1112345678
- *
- * Receiver Participant ID (C3/C4):
- *   0230:{buyerVATIN}    e.g. 0230:OM1187654321
+ * Sandbox:    ESML.DIGIT_TEST  (acc.edelivery.tech.ec.europa.eu)
+ * Production: ESML.DIGIT_PRODUCTION (edelivery.tech.ec.europa.eu)
  */
 @Component
 @RequiredArgsConstructor
@@ -53,125 +49,233 @@ import java.time.format.DateTimeFormatter;
 public class OtaAs4Stage {
 
     private final IAS4CryptoFactory as4CryptoFactory;
+    private final TddSubmissionService tddSubmissionService;
 
-    // Oman participant identifier scheme
-    private static final String OMAN_SCHEME = "0230";
+    private static final PeppolIdentifierFactory IDF =
+            PeppolIdentifierFactory.INSTANCE;
 
-    // Document type identifiers per PINT-OM spec
-    private static final String DOCTYPE_INVOICE =
-            "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" +
-                    "::Invoice" +
-                    "##urn:peppol:pint:billing-1@om-1::2.1";
+    // Oman VATIN scheme for buyer/seller participant IDs
+    private static final String OMAN_SCHEME = "0248";
 
-    private static final String DOCTYPE_CREDIT_NOTE =
-            "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2" +
-                    "::CreditNote" +
-                    "##urn:peppol:pint:billing-1@om-1::2.1";
+    // Document type scheme
+    private static final String DOCTYPE_SCHEME = "peppol-doctype-wildcard";
+    private static final String PROCESS_SCHEME = "cenbii-procid-ubl";
 
-    // Process identifier
-    private static final String PROCESS_ID =
-            "urn:peppol:bis:billing";
+    @Value("${fawtara.peppol.use-testbed:false}")
+    private boolean useTestbed;
 
-    @Value("${fawtara.peppol.ap-participant-id}")
-    private String apParticipantId;
+    @Value("${fawtara.peppol.testbed-receiver-scheme:9922}")
+    private String testbedReceiverScheme;
 
-    @Value("${fawtara.peppol.smp-url}")
-    private String smpUrl;
+    @Value("${fawtara.peppol.testbed-receiver-value:OPTBCNTRLP1007}")
+    private String testbedReceiverValue;
 
-    @Value("${fawtara.peppol.ap-endpoint-url}")
-    private String apEndpointUrl;
+    // Injected from application.yml — no hardcoding
+    @Value("${fawtara.peppol.ap-seat-id}")
+    private String apSeatId;           // e.g. POM001182
+
+    @Value("${fawtara.peppol.mls-value}")
+    private String mlsValue;           // e.g. 001182
+     // true = DIGIT_TEST, false = production
+
+    @Value("${fawtara.peppol.mock-clearance:false}")
+    private boolean mockClearance;
 
     public void execute(ProcessingContext ctx) {
         Invoice invoice = ctx.getInvoice();
-        try {
-            String clearanceId = generateClearanceId(invoice.getInvoiceUuid());
+        String invoiceUuid = invoice.getInvoiceUuid();
+
+        // Mock mode — for sandbox client testing without testbed dependency
+        if (mockClearance) {
+            String clearanceId = generateClearanceId(invoiceUuid);
             ctx.setClearanceId(clearanceId);
-            log.info("Mock OTA — uuid: {}, clearanceId: {}",
-                    invoice.getInvoiceUuid(), clearanceId);
+            log.info("Mock clearance — uuid: {}, clearanceId: {}",
+                    invoiceUuid, clearanceId);
+            return;
+        }
+
+        try {
+            log.info("AS4 submission — uuid: {}, type: {}, "
+                            + "buyer: {}, testbed: {}",
+                    invoiceUuid, invoice.getInvoiceTypeCode(),
+                    invoice.getBuyerVatin(), useTestbed);
+
+            org.apache.xml.security.Init.init();
+
+            // Sender = seller's VATIN
+            IParticipantIdentifier senderPid = IDF
+                    .createParticipantIdentifierWithDefaultScheme(
+                            OMAN_SCHEME + ":" + invoice.getSellerVatin());
+
+            // Receiver — testbed uses fixed C3, production uses buyer VATIN
+            IParticipantIdentifier receiverPid;
+            if (useTestbed) {
+                receiverPid = IDF.createParticipantIdentifierWithDefaultScheme(
+                        testbedReceiverScheme + ":" + testbedReceiverValue);
+                log.info("Testbed mode — receiver: {}:{}",
+                        testbedReceiverScheme, testbedReceiverValue);
+            } else {
+                receiverPid = IDF.createParticipantIdentifierWithDefaultScheme(
+                        OMAN_SCHEME + ":" + invoice.getBuyerVatin());
+            }
+
+            log.info("Sender: {}, Receiver: {}",
+                    senderPid.getURIEncoded(),
+                    receiverPid.getURIEncoded());
+
+            // Invoice type flags
+            String typeCode       = invoice.getInvoiceTypeCode();
+            boolean isCreditNote  = "381".equals(typeCode)
+                    || "261".equals(typeCode);
+            boolean isSelfBilling = "389".equals(typeCode)
+                    || "261".equals(typeCode);
+
+            String customization = isSelfBilling
+                    ? "selfbilling-1@om-1" : "billing-1@om-1";
+            String processId = isSelfBilling
+                    ? "urn:peppol:bis:selfbilling"
+                    : "urn:peppol:bis:billing";
+            String docTypeId = isCreditNote
+                    ? "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+                    + "::CreditNote##urn:peppol:pint:"
+                    + customization + "::2.1"
+                    : "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+                    + "::Invoice##urn:peppol:pint:"
+                    + customization + "::2.1";
+
+            // Parse signed XML
+            DocumentBuilderFactory dbf =
+                    DocumentBuilderFactory.newInstance();
+            dbf.setNamespaceAware(true);
+            Document doc = dbf.newDocumentBuilder().parse(
+                    new ByteArrayInputStream(
+                            ctx.getSignedXml()
+                                    .getBytes(StandardCharsets.UTF_8)));
+            Element invoiceElement = doc.getDocumentElement();
+
+            // Build SBDH
+            PeppolSBDHData sbdh = new PeppolSBDHData(IDF);
+            sbdh.setSender(senderPid.getScheme(), senderPid.getValue());
+            sbdh.setReceiver(receiverPid.getScheme(), receiverPid.getValue());
+            sbdh.setDocumentType(IDF.createDocumentTypeIdentifier(
+                    DOCTYPE_SCHEME, docTypeId));
+            sbdh.setProcess(PROCESS_SCHEME, processId);
+            sbdh.setStandard(isCreditNote
+                    ? "urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+                    : "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2");
+            sbdh.setTypeVersion("2.1");
+            sbdh.setType(isCreditNote ? "CreditNote" : "Invoice");
+            sbdh.setInstanceIdentifier(
+                    invoice.getInvoiceUuidV5() != null
+                            ? invoice.getInvoiceUuidV5()
+                            : invoiceUuid);
+            sbdh.setCountryC1("OM");
+            sbdh.setMLSType(EPeppolMLSType.ALWAYS_SEND);
+            sbdh.setMLSToScheme("0242");
+            sbdh.setMLSToValue("0242:" + mlsValue);
+            sbdh.setCreationDateAndTime(
+                    XMLOffsetDateTime.of(OffsetDateTime.now()));
+            sbdh.setBusinessMessageNoClone(invoiceElement);
+
+            // Build truststore first
+            KeyStore trustStore = buildTrustStore();
+
+            // SML selection
+            ESML sml = useTestbed
+                    ? ESML.DIGIT_TEST
+                    : ESML.DIGIT_PRODUCTION;
+
+            // SMP client — DNS lookup happens here
+            SMPClientReadOnly smpClient = new SMPClientReadOnly(
+                    PeppolNaptrURLProvider.INSTANCE,
+                    receiverPid,
+                    sml);
+            smpClient.setTrustStore(trustStore);
+
+            // Send
+            EAS4UserMessageSendResult result =
+                    Phase4PeppolSender.sbdhBuilder()
+                            .cryptoFactory(as4CryptoFactory)
+                            .payloadAndMetadata(sbdh)
+                            .receiverParticipantID(receiverPid)
+                            .smpClient(smpClient)
+                            .senderPartyID(apSeatId)
+                            .countryC1("OM")
+                            .checkReceiverAPCertificate(false)
+                            .signalMsgConsumer(
+                                    (Ebms3SignalMessage sig,
+                                     IAS4IncomingMessageMetadata meta,
+                                     IAS4IncomingMessageState state) -> {
+                                        if (sig.getError() != null
+                                                && !sig.getError().isEmpty()) {
+                                            sig.getError().forEach(e ->
+                                                    log.error("MLS error — "
+                                                                    + "code: {}, detail: {}",
+                                                            e.getErrorCode(),
+                                                            e.getErrorDetail()));
+                                        } else {
+                                            log.info("AS4 receipt OK ✅ — "
+                                                    + "uuid: {}", invoiceUuid);
+                                        }
+                                    })
+                            .sendMessageAndCheckForReceipt();
+
+            log.info("AS4 result: {} — uuid: {}", result, invoiceUuid);
+
+            if (!result.isSuccess()) {
+                throw new RuntimeException("AS4 send failed: " + result);
+            }
+
+            // Send TDD
+            if (ctx.getTddXml() != null) {
+                log.info("Waiting 5s before TDD...");
+                Thread.sleep(5000);
+                String tddInstanceId = invoice.getTddUuid() != null
+                        ? invoice.getTddUuid()
+                        : java.util.UUID.randomUUID().toString();
+                boolean tddSent = tddSubmissionService
+                        .sendTddToTaxAuthority(
+                                ctx.getTddXml(), tddInstanceId);
+                log.info("TDD sent: {} — uuid: {}", tddSent, invoiceUuid);
+            }
+
+            String clearanceId = generateClearanceId(invoiceUuid);
+            ctx.setClearanceId(clearanceId);
+            log.info("Invoice CLEARED — uuid: {}, clearanceId: {}",
+                    invoiceUuid, clearanceId);
+
         } catch (Exception e) {
+            log.error("AS4 failed — uuid: {}, error: {}",
+                    invoiceUuid, e.getMessage(), e);
             ctx.setShouldContinue(false);
             ctx.setFailureStatus("OTA_FAILED");
-            ctx.setFailureReason("OTA failed: " + e.getMessage());
+            ctx.setFailureReason("AS4 submission failed: " + e.getMessage());
         }
     }
 
-// diable once testinfg done
-//    public void execute(ProcessingContext ctx) {
-//        Invoice invoice = ctx.getInvoice();
-//        String invoiceUuid = invoice.getInvoiceUuid();
-//
-//        try {
-//            log.info("AS4 OTA submission — uuid: {}, type: {}",
-//                    invoiceUuid, invoice.getInvoiceTypeCode());
-//
-//            // ── Build participant identifiers ─────────────────────
-//            PeppolIdentifierFactory idf = PeppolIdentifierFactory.INSTANCE;
-//
-//            // C1/C2 sender — our AP on behalf of the seller
-//            IParticipantIdentifier senderPid =
-//                    idf.createParticipantIdentifierWithDefaultScheme(
-//                            OMAN_SCHEME + ":" + invoice.getSellerVatin());
-//
-//            // C3/C4 receiver — buyer's participant ID
-//            IParticipantIdentifier receiverPid =
-//                    idf.createParticipantIdentifierWithDefaultScheme(
-//                            OMAN_SCHEME + ":" + invoice.getBuyerVatin());
-//
-//            // ── Select document type identifier ───────────────────
-//            String docTypeId = "381".equals(invoice.getInvoiceTypeCode())
-//                    ? DOCTYPE_CREDIT_NOTE
-//                    : DOCTYPE_INVOICE;
-//
-//            // ── Get signed XML bytes ───────────────────────────────
-//            byte[] xmlBytes = ctx.getSignedXml().getBytes(StandardCharsets.UTF_8);
-//
-//            // ── Send via phase4 AS4 ───────────────────────────────
-//            EAS4UserMessageSendResult result =
-//                    Phase4PeppolSender.builder()
-//                            .cryptoFactory(as4CryptoFactory)
-//                            .documentTypeID(
-//                                    idf.createDocumentTypeIdentifier(
-//                                            "busdox-docid-qns", docTypeId))
-//                            .processID(
-//                                    idf.createProcessIdentifier(
-//                                            "cenbii-procid-ubl", PROCESS_ID))
-//                            .senderParticipantID(senderPid)
-//                            .receiverParticipantID(receiverPid)
-//                            // C2 = us (Baramej AP)
-//                            .fromPartyID(apParticipantId)
-//                            .fromRole(
-//                                    "http://docs.oasis-open.org/ebxml-msg/" +
-//                                            "ebms/v3.0/ns/core/200704/initiator")
-//                            // Payload = signed invoice XML
-//                            .payload(xmlBytes)
-//                            // SMP lookup to find C3 endpoint
-//                            .smpClient(new SMPClientReadOnly(URI.create(smpUrl)))
-//                            .sendMessageAndCheckForReceipt();
-//
-//            // ── Handle result ─────────────────────────────────────
-//            if (result == EAS4UserMessageSendResult.SUCCESS) {
-//                String clearanceId = generateClearanceId(invoiceUuid);
-//                ctx.setClearanceId(clearanceId);
-//                log.info("AS4 sent successfully — uuid: {}, clearanceId: {}, result: {}",
-//                        invoiceUuid, clearanceId, result);
-//            } else {
-//                throw new RuntimeException("AS4 send failed: " + result);
-//            }
-//
-//        } catch (Exception e) {
-//            log.error("OTA AS4 submission failed — uuid: {}, error: {}",
-//                    invoiceUuid, e.getMessage(), e);
-//            ctx.setShouldContinue(false);
-//            ctx.setFailureStatus("OTA_FAILED");
-//            ctx.setFailureReason("OTA AS4 submission failed: " + e.getMessage());
-//        }
-//    }
+    private KeyStore buildTrustStore() throws Exception {
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        ks.load(null, null);
+        int i = 0;
+        // Use testbed or production trust anchors based on config
+        var trustedCerts = useTestbed
+                ? PeppolTrustedCA.peppolTestSMP()
+                .getAllTrustedAPCertificates()
+                .getAllTrustedCACertificates()
+                : PeppolTrustedCA.peppolProductionSMP()
+                .getAllTrustedAPCertificates()
+                .getAllTrustedCACertificates();
+        for (X509Certificate cert : trustedCerts) {
+            ks.setCertificateEntry("ca-" + (i++), cert);
+        }
+        return ks;
+    }
 
     private String generateClearanceId(String invoiceUuid) {
-        String datePart = LocalDateTime.now()
+        String date = LocalDateTime.now()
                 .format(DateTimeFormatter.ofPattern("yyyyMMdd"));
-        String uuidPart = invoiceUuid.replace("-", "")
+        String uid = invoiceUuid.replace("-", "")
                 .substring(0, 8).toUpperCase();
-        return "OTA-" + datePart + "-" + uuidPart;
+        return "OTA-" + date + "-" + uid;
     }
 }

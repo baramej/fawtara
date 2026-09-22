@@ -31,8 +31,8 @@ import java.util.Base64;
 @Slf4j
 public class SmpRegistrationClient {
 
-    private static final String T_SMP_BASE =
-            "https://test-smp-ext-api.taxoman.gov.om/v1/secure/smp/wrapper";
+    @Value("${fawtara.peppol.smp-registration-url}")
+    private String smpBaseUrl;
 
     // Our AP participant
     private static final String AP_SCHEME  = "iso6523-actorid-upis";
@@ -134,7 +134,7 @@ public class SmpRegistrationClient {
         String encodedDocType = URLEncoder.encode(
                 docTypeId, StandardCharsets.UTF_8);
 
-        String url = T_SMP_BASE + "/" + encodedPid +
+        String url = smpBaseUrl + "/" + encodedPid +
                 "/services/" + encodedDocType;
 
         String body = buildXmlBody(
@@ -277,7 +277,7 @@ public class SmpRegistrationClient {
         HttpClient client = buildMtlsClient();
         String encodedPid = URLEncoder.encode(
                 AP_SCHEME + "::" + AP_PID, StandardCharsets.UTF_8);
-        String url = T_SMP_BASE + "/" + encodedPid;
+        String url = smpBaseUrl + "/" + encodedPid;
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))

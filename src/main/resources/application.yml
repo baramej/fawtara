@@ -36,13 +36,11 @@ spring:
 
 fawtara:
   signing:
-    key-password: ${SIGNING_KEY_PASSWORD:fawtara2026}
-    keystore-type: ${SIGNING_KEYSTORE_TYPE:PKCS12}
-
-    # G3 certificate — replaces self-signed
-    keystore-path: file:/home/bdtc/Desktop/fawtara/Certificate_pkcs12.p12
+    key-alias: private_key_for_pkcs12_certificate
+    key-password: OQdfehMwd1ok
     keystore-password: OQdfehMwd1ok
-    key-alias: 1   # phase4 uses index 1 by default for PKCS12
+    keystore-path: file:/home/bdtc/Desktop/fawtara/Certificate_pkcs12.p12
+    keystore-type: PKCS12
   minio:
     endpoint: ${MINIO_ENDPOINT:http://localhost:9000}
     access-key: ${MINIO_ACCESS_KEY:fawtara}
@@ -55,20 +53,22 @@ fawtara:
       username: ${ODOO_USERNAME:admin}
       password: ${ODOO_PASSWORD:admin}
       enabled: ${ODOO_ENABLED:false}
+      webhook:
+        enabled: true
+        url: http://localhost:8019
+        api-key: fawtara-webhook-secret-2026
+        timeout-seconds: 10
   peppol:
-    # Your Peppol Participant ID from the certificate CN
-    # POM001182 = your AP identifier suffix
-    # 0230 = Oman VATIN scheme
-      ap-participant-id: "0230:POM001182"
-
-    # Testbed SML — DO NOT use production SML until production cert
-      sml-url: "https://smp-test.peppol.org"
-
-    # ngrok public URL — your AS4 receiving endpoint
-      ap-endpoint-url: "https://anointer-wanted-yo-yo.ngrok-free.dev/as4"
-
-    # OTA test SMP URL
-      smp-url: "https://test-smp.fawtara.gov.om"
+    ap-participant-id: "0248:POM001182"
+    ap-seat-id: "POM001182"
+    mls-value: "001182"
+    ap-endpoint-url: "https://anointer-wanted-yo-yo.ngrok-free.dev/as4"
+    use-testbed: true   # true = testbed SML, false = production SML
+    mock-clearance: true
+    testbed-receiver-scheme: "9922"
+    testbed-receiver-value: "OPTBCNTRLP1007"
+    # OTA SMP registration endpoint
+    smp-registration-url: "https://test-smp-ext-api.taxoman.gov.om/v1/secure/smp/wrapper"
 
 server:
   port: 8081

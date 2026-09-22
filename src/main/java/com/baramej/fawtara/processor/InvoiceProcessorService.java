@@ -6,6 +6,7 @@ import com.baramej.fawtara.entity.InvoiceVatBreakdown;
 import com.baramej.fawtara.processor.stage.*;
 import com.baramej.fawtara.repository.*;
 import com.baramej.fawtara.storage.MinioService;
+import com.baramej.fawtara.webhook.OdooWebhookService;
 import org.springframework.transaction.annotation.Propagation;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -15,22 +16,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
-/**
- * Invoice processing pipeline.
- *
- * Stages:
- *   1.  Load from DB
- *   2.  Business validation
- *   3.  UUID v5 generation (BTOM-002)
- *   4.  UBL 2.1 XML building (Invoice or Credit Note)
- *   4B. TDD (Tax Data Document) building
- *   5.  Schematron validation
- *   6.  XMLDSig signing
- *   7.  QR code generation
- *   8.  OTA submission (mock until G3 certificate)
- *   9.  MinIO storage + DB update
- *   10. Publish cleared event to Kafka
- */
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -41,6 +26,7 @@ public class InvoiceProcessorService {
     private final InvoiceVatBreakdownRepository vatBreakdownRepository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final MinioService minioService;
+    private final OdooWebhookService odooWebhookService;   // ← added
 
     // Stages
     private final BusinessValidationStage businessValidationStage;
@@ -52,7 +38,6 @@ public class InvoiceProcessorService {
     private final QrCodeStage qrCodeStage;
     private final OtaAs4Stage otaAs4Stage;
     private final InvoiceStatusService invoiceStatusService;
-
 
     @Transactional
     public void process(String invoiceUuid) throws Exception {
@@ -73,8 +58,7 @@ public class InvoiceProcessorService {
         invoice.setStatus("PROCESSING");
         invoiceRepository.save(invoice);
 
-        log.info("Invoice loaded — uuid: {}, number: {}, " +
-                        "type: {}, lines: {}",
+        log.info("Invoice loaded — uuid: {}, number: {}, type: {}, lines: {}",
                 invoiceUuid,
                 invoice.getInvoiceNumber(),
                 invoice.getInvoiceTypeCode(),
@@ -88,8 +72,7 @@ public class InvoiceProcessorService {
                 .build();
 
         // ── Stage 2 — Business validation ────────────────────────
-        log.info("Stage 2 — Business validation — uuid: {}",
-                invoiceUuid);
+        log.info("Stage 2 — Business validation — uuid: {}", invoiceUuid);
         businessValidationStage.execute(ctx);
         if (!ctx.isShouldContinue()) {
             handleFailure(invoice, ctx);
@@ -116,10 +99,8 @@ public class InvoiceProcessorService {
         }
 
         // ── Stage 4B — TDD building ───────────────────────────────
-        // Non-blocking: TDD failure does not stop invoice processing
         log.info("Stage 4B — TDD building — uuid: {}", invoiceUuid);
         tddStage.execute(ctx);
-        // TDD UUID persisted below after clearance
 
         // ── Stage 5 — Schematron ──────────────────────────────────
         log.info("Stage 5 — Schematron — uuid: {}", invoiceUuid);
@@ -164,7 +145,6 @@ public class InvoiceProcessorService {
                 invoiceUuid,
                 ctx.getQrCodeBase64());
 
-        // Upload TDD to MinIO if built successfully
         String tddKey = null;
         if (ctx.getTddXml() != null) {
             tddKey = minioService.uploadTdd(
@@ -183,9 +163,15 @@ public class InvoiceProcessorService {
 
         log.info("Invoice CLEARED — uuid: {}, clearanceId: {}, " +
                         "xmlKey: {}, qrKey: {}, tddKey: {}",
-                invoiceUuid,
-                ctx.getClearanceId(),
+                invoiceUuid, ctx.getClearanceId(),
                 xmlKey, qrKey, tddKey);
+
+        // ── Webhook — push CLEARED to Odoo ───────────────────────
+        odooWebhookService.pushStatusUpdate(
+                invoiceUuid,
+                "CLEARED",
+                null,
+                ctx.getClearanceId());
 
         // ── Stage 10 — Publish event ──────────────────────────────
         kafkaTemplate.send(
@@ -196,33 +182,36 @@ public class InvoiceProcessorService {
         log.info("Cleared event published — uuid: {}", invoiceUuid);
     }
 
-    private void handleFailure(Invoice invoice,
-                               ProcessingContext ctx) {
+    private void handleFailure(Invoice invoice, ProcessingContext ctx) {
         log.error("Pipeline failed — uuid: {}, status: {}, reason: {}",
                 invoice.getInvoiceUuid(),
                 ctx.getFailureStatus(),
                 ctx.getFailureReason());
 
-        // Call through the injected bean, NOT via "this" — otherwise
-        // Spring's proxy is bypassed and REQUIRES_NEW is silently ignored
+        String status = ctx.getFailureStatus() != null
+                ? ctx.getFailureStatus()
+                : "FAILED_PERMANENT";
+
         invoiceStatusService.saveFailureStatus(
                 invoice.getInvoiceUuid(),
-                ctx.getFailureStatus() != null
-                        ? ctx.getFailureStatus()
-                        : "FAILED_PERMANENT",
+                status,
                 ctx.getFailureReason());
+
+        // ── Webhook — push FAILED to Odoo ────────────────────────
+        odooWebhookService.pushStatusUpdate(
+                invoice.getInvoiceUuid(),
+                status,
+                ctx.getFailureReason(),
+                null);
 
         throw new RuntimeException(
                 "Invoice processing failed: " + ctx.getFailureReason());
     }
 
-    /**
-     * Persists the failure status in its own independent transaction
-     * (REQUIRES_NEW), so it survives even though the caller's
-     * transaction rolls back due to the exception thrown right after.
-     */
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    public void saveFailureStatus(String invoiceUuid, String status, String errorDetail) {
+    public void saveFailureStatus(String invoiceUuid,
+                                  String status,
+                                  String errorDetail) {
         invoiceRepository.findByInvoiceUuid(invoiceUuid).ifPresent(inv -> {
             inv.setStatus(status);
             inv.setErrorDetail(errorDetail);
