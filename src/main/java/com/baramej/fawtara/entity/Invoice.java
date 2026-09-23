@@ -51,7 +51,13 @@ public class Invoice {
 
     /** Environment — PRODUCTION or SANDBOX */
     @Column(name = "environment")
+    @Builder.Default
     private String environment = "PRODUCTION";
+
+    /** Submission channel — API, PORTAL or EXCEL */
+    @Column(name = "source")
+    @Builder.Default
+    private String source = "API";
 
     // ── Invoice header ────────────────────────────────────────────
 
@@ -420,6 +426,8 @@ public class Invoice {
         updatedAt = LocalDateTime.now();
         if (status == null) status = "QUEUED";
         if (currencyCode == null) currencyCode = "OMR";
+        if (source == null) source = "API";
+        if (environment == null) environment = "PRODUCTION";
     }
 
     @PreUpdate

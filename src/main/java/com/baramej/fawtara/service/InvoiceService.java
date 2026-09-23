@@ -17,6 +17,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.*;
+import com.baramej.fawtara.webhook.OdooWebhookService;
 
 @Service
 @RequiredArgsConstructor
@@ -28,9 +29,18 @@ public class InvoiceService {
     private final InvoiceVatBreakdownRepository vatBreakdownRepository;
     private final InvoiceCalculationService calculationService;
     private final KafkaTemplate<String, String> kafkaTemplate;
+    private final OdooWebhookService odooWebhookService;
+
+
+
+    /** Backwards-compatible entry point — treated as a direct API call. */
+    public Mono<InvoiceResponse> accept(InvoiceRequest request, Client client) {
+        return accept(request, client, "API", "PRODUCTION");
+    }
 
     @Transactional
-    public Mono<InvoiceResponse> accept(InvoiceRequest request, Client client) {
+    public Mono<InvoiceResponse> accept(InvoiceRequest request, Client client,
+                                        String source, String environment) {
 
         return Mono.fromCallable(() -> {
 
@@ -85,7 +95,8 @@ public class InvoiceService {
                     .companyVatin(request.getSellerVatin())
                     // ── Client scoping ────────────────────────────
                     .clientId(client != null ? client.getClientId() : null)
-                    .environment(client != null ? "PRODUCTION" : "PRODUCTION")
+                    .environment(environment != null ? environment : "PRODUCTION")
+                    .source(source != null ? source : "API")
                     // ─────────────────────────────────────────────
                     .invoiceTypeCode(request.getInvoiceTypeCode())
                     .transactionType(request.getTransactionType())
@@ -173,6 +184,10 @@ public class InvoiceService {
                     invoiceUuid);
 
             log.info("Invoice published to Kafka — uuid: {}", invoiceUuid);
+
+            // ── Webhook — make the invoice visible in Odoo immediately,
+            //    whatever channel it came through (API / PORTAL / EXCEL)
+            odooWebhookService.pushInvoice(invoice, lines);
 
             return InvoiceResponse.builder()
                     .invoiceUuid(invoiceUuid)

@@ -23,4 +23,10 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
     List<Invoice> findByClientIdAndStatus(String clientId, String status);
 
     List<Invoice> findByClientIdOrderByCreatedAtDesc(String clientId);
+
+    /** Incremental sync for Odoo — everything changed after a point in time. */
+    List<Invoice> findByUpdatedAtAfterOrderByUpdatedAtAsc(java.time.LocalDateTime since);
+
+    List<Invoice> findByClientIdAndUpdatedAtAfterOrderByUpdatedAtAsc(
+            String clientId, java.time.LocalDateTime since);
 }

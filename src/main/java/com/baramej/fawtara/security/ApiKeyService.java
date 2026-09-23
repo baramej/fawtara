@@ -81,6 +81,18 @@ public class ApiKeyService {
     }
 
     /**
+     * Environment (PRODUCTION / SANDBOX) of an already-validated key.
+     * Used to stamp the environment on invoices submitted with it.
+     */
+    public String environmentOf(String rawKey) {
+        if (rawKey == null || rawKey.isBlank()) return "PRODUCTION";
+        return apiKeyRepository.findByKeyHashAndStatus(sha256(rawKey), "ACTIVE")
+                .map(ApiKey::getEnvironment)
+                .filter(e -> e != null && !e.isBlank())
+                .orElse("PRODUCTION");
+    }
+
+    /**
      * Generate a new API key for a client.
      * Returns the raw key — this is the ONLY time it is visible.
      */

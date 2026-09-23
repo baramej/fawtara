@@ -167,11 +167,7 @@ public class InvoiceProcessorService {
                 xmlKey, qrKey, tddKey);
 
         // ── Webhook — push CLEARED to Odoo ───────────────────────
-        odooWebhookService.pushStatusUpdate(
-                invoiceUuid,
-                "CLEARED",
-                null,
-                ctx.getClearanceId());
+        odooWebhookService.pushInvoice(invoice, ctx.getLines());
 
         // ── Stage 10 — Publish event ──────────────────────────────
         kafkaTemplate.send(
@@ -198,11 +194,9 @@ public class InvoiceProcessorService {
                 ctx.getFailureReason());
 
         // ── Webhook — push FAILED to Odoo ────────────────────────
-        odooWebhookService.pushStatusUpdate(
-                invoice.getInvoiceUuid(),
-                status,
-                ctx.getFailureReason(),
-                null);
+        invoice.setStatus(status);
+        invoice.setErrorDetail(ctx.getFailureReason());
+        odooWebhookService.pushInvoice(invoice, ctx.getLines());
 
         throw new RuntimeException(
                 "Invoice processing failed: " + ctx.getFailureReason());

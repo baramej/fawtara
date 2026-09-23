@@ -57,7 +57,8 @@ public class InvoiceController {
             request.setSellerVatin(client.getVatin());
         }
 
-        return invoiceService.accept(request, client);
+        return invoiceService.accept(request, client,
+                resolveSource(httpRequest), resolveEnvironment(httpRequest));
     }
 
     // ── POST /api/v1/invoice/batch ─────────────────────────────
@@ -68,6 +69,8 @@ public class InvoiceController {
             HttpServletRequest httpRequest) {
 
         Client client = (Client) httpRequest.getAttribute("authenticatedClient");
+        String source = resolveSource(httpRequest);
+        String environment = resolveEnvironment(httpRequest);
 
         return Mono.fromCallable(() -> {
 
@@ -96,7 +99,7 @@ public class InvoiceController {
 
                     // Accept the invoice (same as single submit)
                     InvoiceResponse response = invoiceService
-                            .accept(req, client)
+                            .accept(req, client, source, environment)
                             .block();
 
                     results.add(BatchInvoiceResponse.BatchItemResult.builder()
@@ -135,6 +138,23 @@ public class InvoiceController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    // ── Submission channel / environment ──────────────────────
+    private static final java.util.Set<String> ALLOWED_SOURCES =
+            java.util.Set.of("API", "PORTAL", "EXCEL");
+
+    /** Odoo sends X-Fawtara-Source: PORTAL | EXCEL. Anything else is a direct API call. */
+    private String resolveSource(HttpServletRequest httpRequest) {
+        String header = httpRequest.getHeader("X-Fawtara-Source");
+        if (header == null) return "API";
+        String v = header.trim().toUpperCase();
+        return ALLOWED_SOURCES.contains(v) ? v : "API";
+    }
+
+    private String resolveEnvironment(HttpServletRequest httpRequest) {
+        Object env = httpRequest.getAttribute("apiKeyEnvironment");
+        return env != null ? env.toString() : "PRODUCTION";
+    }
+
     private void validateBatchRow(InvoiceRequest req, int rowNum) {
         List<String> errors = new ArrayList<>();
 
@@ -163,14 +183,31 @@ public class InvoiceController {
     @GetMapping
     public Mono<ResponseEntity<List<InvoiceSummaryResponse>>> listInvoices(
             HttpServletRequest httpRequest,
-            @RequestParam(required = false) String status) {
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) String updatedSince) {
 
         Client client = (Client) httpRequest.getAttribute("authenticatedClient");
 
         return Mono.fromCallable(() -> {
             List<Invoice> invoices;
+            boolean admin = client == null || "BARAMEJ_ADMIN".equals(client.getVatin());
 
-            if (client == null || "BARAMEJ_ADMIN".equals(client.getVatin())) {
+            java.time.LocalDateTime since = null;
+            if (updatedSince != null && !updatedSince.isBlank()) {
+                try {
+                    since = java.time.LocalDateTime.parse(updatedSince.trim().replace(' ', 'T'));
+                } catch (java.time.format.DateTimeParseException e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "updatedSince must be ISO date-time, e.g. 2026-09-23T09:45:00");
+                }
+            }
+
+            if (since != null) {
+                invoices = admin
+                        ? invoiceRepository.findByUpdatedAtAfterOrderByUpdatedAtAsc(since)
+                        : invoiceRepository.findByClientIdAndUpdatedAtAfterOrderByUpdatedAtAsc(
+                        client.getClientId(), since);
+            } else if (admin) {
                 invoices = invoiceRepository.findAll();
             } else {
                 invoices = invoiceRepository
@@ -393,3 +430,5 @@ public class InvoiceController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 }
+
+

@@ -61,6 +61,8 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 
         // Store client in request attribute for controllers to read
         request.setAttribute("authenticatedClient", clientOpt.get());
+        request.setAttribute("apiKeyEnvironment",
+                apiKeyService.environmentOf(rawKey));
         log.debug("API key authenticated — client: {}, path: {}",
                 clientOpt.get().getClientId(), path);
 

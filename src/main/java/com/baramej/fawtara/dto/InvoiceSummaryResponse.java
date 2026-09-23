@@ -17,6 +17,9 @@ public class InvoiceSummaryResponse {
     private String invoiceUuidV5;
     private String tddUuid;
     private String invoiceNumber;
+    private String clientId;
+    private String source;
+    private String environment;
     private String invoiceTypeCode;
     private String transactionType;
     private String clearanceId;
@@ -27,6 +30,8 @@ public class InvoiceSummaryResponse {
     private LocalDate issueDate;
     private String issueTime;
     private LocalDateTime createdAt;
+    private LocalDateTime updatedAt;
+
 
     // Seller
     private String sellerName;
@@ -59,6 +64,9 @@ public class InvoiceSummaryResponse {
                 .invoiceUuidV5(inv.getInvoiceUuidV5())
                 .tddUuid(inv.getTddUuid())
                 .invoiceNumber(inv.getInvoiceNumber())
+                .clientId(inv.getClientId())
+                .source(inv.getSource())
+                .environment(inv.getEnvironment())
                 .invoiceTypeCode(inv.getInvoiceTypeCode())
                 .transactionType(inv.getTransactionType())
                 .clearanceId(inv.getClearanceId())
@@ -67,6 +75,7 @@ public class InvoiceSummaryResponse {
                 .issueDate(inv.getIssueDate())
                 .issueTime(inv.getIssueTime())
                 .createdAt(inv.getCreatedAt())
+                .updatedAt(inv.getUpdatedAt())
                 .sellerName(inv.getSellerName())
                 .sellerVatin(inv.getSellerVatin())
                 .buyerName(inv.getBuyerName())

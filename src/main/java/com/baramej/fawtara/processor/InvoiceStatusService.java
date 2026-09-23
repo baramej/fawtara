@@ -28,9 +28,6 @@ public class InvoiceStatusService {
 
         log.info("Failure status persisted — uuid: {}, status: {}",
                 invoiceUuid, status);
-
-        // Push to Odoo after DB commit
-        odooWebhookService.pushStatusUpdate(
-                invoiceUuid, status, errorDetail, null);
+        // Odoo push is done once by InvoiceProcessorService.handleFailure
     }
 }
