@@ -1,6 +1,7 @@
 package com.baramej.fawtara.pipeline;
 
 import com.baramej.fawtara.domain.InvoiceStatus;
+import com.baramej.fawtara.domain.TransmissionEnums;
 import com.baramej.fawtara.domain.TransmissionEnums.DocKind;
 import com.baramej.fawtara.messaging.Topics;
 import com.baramej.fawtara.service.InvoiceLifecycleService;
@@ -16,7 +17,7 @@ import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.messaging.handler.annotation.Payload;
 import org.springframework.retry.annotation.Backoff;
 import org.springframework.stereotype.Component;
-
+import com.baramej.fawtara.domain.TransmissionEnums.TddType;
 /**
  * Kafka entry points. Non-blocking retries via retry topics
  * (<topic>-retry-N), final failures land in <topic>-dlt.
@@ -74,7 +75,9 @@ public class PipelineListeners {
             groupId = "fawtara-transmit-tdd",
             containerFactory = "pipelineListenerFactory")
     public void onTransmitTdd(@Payload String invoiceUuid) throws Exception {
-        transmissionService.transmitTdd(invoiceUuid.trim());
+        String[] p = invoiceUuid.trim().split("\\|");
+        TddType type = p.length > 1 ? TddType.valueOf(p[1]) : TddType.S;
+        transmissionService.transmitTdd(p[0], type);
     }
 
     // ── Dead letters (all three topics) ───────────────────────────
@@ -82,14 +85,16 @@ public class PipelineListeners {
     public void onDeadLetter(@Payload String invoiceUuid,
                              @Header(KafkaHeaders.RECEIVED_TOPIC) String topic,
                              @Header(value = KafkaHeaders.EXCEPTION_MESSAGE, required = false) String error) {
-        String uuid = invoiceUuid.trim();
+        String[] parts = invoiceUuid.trim().split("\\|");
+        String uuid = parts[0];
+        TransmissionEnums.TddType tddType = parts.length > 1 ? TransmissionEnums.TddType.valueOf(parts[1]) : TransmissionEnums.TddType.S;
         String detail = error != null ? error : "unknown error";
         log.error("DLT — topic {}, invoice {}: {}", topic, uuid, detail);
         try {
             if (topic.startsWith(Topics.INVOICE_TRANSMIT)) {
-                transmissionService.markExhausted(uuid, DocKind.INVOICE, detail);
+                transmissionService.markExhausted(uuid, DocKind.INVOICE, null, detail);
             } else if (topic.startsWith(Topics.TDD_TRANSMIT)) {
-                transmissionService.markExhausted(uuid, DocKind.TDD, detail);
+                transmissionService.markExhausted(uuid, DocKind.TDD, tddType, detail);
             } else {
                 lifecycle.transition(uuid, InvoiceStatus.FAILED, "pipeline",
                         "Preparation failed after retries — " + detail);

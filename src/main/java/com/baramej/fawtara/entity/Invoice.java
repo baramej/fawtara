@@ -395,6 +395,15 @@ public class Invoice {
     @Column(name = "receiver_participant_id")
     private String receiverParticipantId;
 
+    /** Deemed supply where the invoice must not be shared with the buyer (→ 997770000096) */
+    @Column(name = "deemed_supply_not_shared", nullable = false)
+    @Builder.Default
+    private Boolean deemedSupplyNotShared = false;
+
+    /** Explicit buyer Peppol participant (scheme:value) — international buyers on Peppol */
+    @Column(name = "buyer_participant_id")
+    private String buyerParticipantId;
+
     /** Invoice this one replaces (corrected resubmission) */
     @Column(name = "previous_invoice_uuid")
     private String previousInvoiceUuid;

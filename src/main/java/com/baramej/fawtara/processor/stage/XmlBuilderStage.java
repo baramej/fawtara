@@ -370,9 +370,16 @@ public class XmlBuilderStage {
         CustomerPartyType customerParty = new CustomerPartyType();
         PartyType party = new PartyType();
 
-        EndpointIDType endpointID =
-                new EndpointIDType(inv.getBuyerVatin());
-        endpointID.setSchemeID(EAS_SCHEME);
+        // IBT-049 — routing decides: real buyer PID, explicit foreign PID or substitute 99777000009x
+        String epScheme = EAS_SCHEME;
+        String epValue  = inv.getBuyerVatin();
+        String rp = inv.getReceiverParticipantId();
+        if (rp != null && rp.indexOf(':') > 0) {
+            epScheme = rp.substring(0, rp.indexOf(':'));
+            epValue  = rp.substring(rp.indexOf(':') + 1);
+        }
+        EndpointIDType endpointID = new EndpointIDType(epValue);
+        endpointID.setSchemeID(epScheme);
         party.setEndpointID(endpointID);
 
         PartyNameType partyName = new PartyNameType();

@@ -68,6 +68,8 @@ public class MinioService {
                 now.getMonthValue(),
                 invoiceUuid);
 
+
+
         byte[] content = tddXml.getBytes(
                 java.nio.charset.StandardCharsets.UTF_8);
 
@@ -82,6 +84,21 @@ public class MinioService {
         log.info("TDD uploaded to MinIO — key: {}, size: {} bytes",
                 objectKey, content.length);
 
+        return objectKey;
+    }
+    /** mls/{vatin}/{yyyy}/{MM}/{id}.xml — raw MLS kept for audit (SA App. C.1) */
+    public String uploadMls(String companyVatin, String id, String xml) throws Exception {
+        java.time.LocalDate now = java.time.LocalDate.now();
+        String objectKey = String.format("mls/%s/%d/%02d/%s.xml",
+                companyVatin == null ? "unknown" : companyVatin,
+                now.getYear(), now.getMonthValue(), id);
+        byte[] content = xml.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        minioClient.putObject(PutObjectArgs.builder()
+                .bucket(properties.getBucketXml())
+                .object(objectKey)
+                .stream(new ByteArrayInputStream(content), content.length, -1)
+                .contentType("application/xml")
+                .build());
         return objectKey;
     }
     public String uploadSignedXml(

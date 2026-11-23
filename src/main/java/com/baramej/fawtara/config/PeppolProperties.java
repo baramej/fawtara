@@ -37,10 +37,24 @@ public class PeppolProperties {
     /** If set, MLS is sent to this URL instead of SMP lookup (Testbed controller). */
     private String mlsEndpointOverride;
     private long mlsTimeoutMinutes = 20;
+    /** Retries after an MLS timeout before the outcome is marked FAILED */
+    private int mlsMaxRetries = 3;
+    private boolean mlsWatchdogEnabled = true;
+    /** Sandbox: AB / AP = simulate MLS immediately; NONE = leave awaiting MLS (use simulator) */
+    private String mockMls = "AB";
+    /** Admin-only endpoint POST /api/v1/dev/mls to inject an MLS (sandbox / tests) */
+    private boolean mlsSimulatorEnabled = false;
 
     // ── Testbed helpers ───────────────────────────────────────────
     /** true = invoices go to the fixed Testbed C3 below instead of the buyer */
     private boolean useTestbed = false;
+    // ── Routing ───────────────────────────────────────────────────
+    /** SMP lookup of domestic buyers (false → assume every OM buyer is on Peppol) */
+    private boolean smpLookupEnabled = true;
+    private long lookupCacheMinutes = 60;
+    private long lookupNegativeCacheMinutes = 10;
+    /** Testbed only: also send TDD-only scenarios (B2C…) to the Testbed C3 */
+    private boolean testbedForceC3 = false;
     private String testbedReceiverScheme = "9922";
     private String testbedReceiverValue = "OPTBCNTRLP1007";
     /** Sandbox only — no AS4 at all, MLS AB simulated */

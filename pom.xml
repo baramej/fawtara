@@ -48,6 +48,11 @@
 				<version>12.1.5</version>
 			</dependency>
 			<dependency>
+				<groupId>net.sf.saxon</groupId>
+				<artifactId>Saxon-HE</artifactId>
+				<version>12.9</version>
+			</dependency>
+			<dependency>
 				<groupId>com.helger.commons</groupId>
 				<artifactId>ph-typeconvert</artifactId>
 				<version>12.1.5</version>

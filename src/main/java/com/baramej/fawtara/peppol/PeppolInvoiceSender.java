@@ -66,9 +66,12 @@ public class PeppolInvoiceSender {
             IParticipantIdentifier senderPid = IDF.createParticipantIdentifierWithDefaultScheme(
                     OMAN_SCHEME + ":" + invoice.getSellerVatin());
 
+            String routed = invoice.getReceiverParticipantId() != null
+                    ? invoice.getReceiverParticipantId()
+                    : OMAN_SCHEME + ":" + invoice.getBuyerVatin();
             IParticipantIdentifier receiverPid = useTestbed
                     ? IDF.createParticipantIdentifierWithDefaultScheme(testbedReceiverScheme + ":" + testbedReceiverValue)
-                    : IDF.createParticipantIdentifierWithDefaultScheme(OMAN_SCHEME + ":" + invoice.getBuyerVatin());
+                    : IDF.createParticipantIdentifierWithDefaultScheme(routed);
 
             String typeCode       = invoice.getInvoiceTypeCode();
             boolean isCreditNote  = "381".equals(typeCode) || "261".equals(typeCode);

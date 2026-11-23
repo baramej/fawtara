@@ -132,6 +132,17 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
             log.warn("Could not determine sender AP CN from cert DN — falling back to '{}'", senderApCn);
         }
 
+        // ── Incoming MLS (ApplicationResponse) for OUR invoice / TDD transmissions ──
+        if (docTypeId.contains("ApplicationResponse")) {
+            try {
+                SpringContextHolder.getBean(com.baramej.fawtara.pipeline.MlsService.class)
+                        .onMlsReceived(aPeppolSBD.getBusinessMessage(), instanceId, senderApCn, senderId);
+            } catch (Exception e) {
+                log.error("MLS processing failed — messageId: {}, instance: {}", messageId, instanceId, e);
+            }
+            return;   // AS4 receipt is still returned by phase4
+        }
+
         // ── Resolve MLS destination from SBDH MLS_TO scope ───────────────────
         // Per the Peppol MLS spec, the SBDH may carry an MLS_TO BusinessScope element
         // that overrides the default C2 address for sending the MLS response.

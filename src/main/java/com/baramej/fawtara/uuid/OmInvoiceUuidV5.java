@@ -162,18 +162,17 @@ public final class OmInvoiceUuidV5 {
     // ── Self-test: the worked example from the specification ──────────────────
 
     /**
-     * Spec v1.0.3 §10.2.3 worked example.
-     *   input : "0248 5060012349998 380 33445566 2026-01-13 100.00 105.00 "
-     *   output: b3fc2859-f851-59e4-9ed5-a5dfb9515487
-     * Wire this into a unit test so a refactor can never silently break the hash.
+     * Golden vector of the formula confirmed with the OTA / Peppol helpdesk and accepted by the
+     * Testbed: 7 values, single blanks, NO trailing blank when BTOM-020 is absent.
+     * (The SA v1.0.3 worked example b3fc2859-… only reproduces WITH a trailing blank — superseded.)
      */
     public static void selfTest() {
-        String expected = "b3fc2859-f851-59e4-9ed5-a5dfb9515487";
-        String actual = generate("0248", "5060012349998", "380", "33445566",
-                "2026-01-13", "100.00", "105.00");
+        String expected = "52060635-9641-5eea-9d31-56f4e48561e8";
+        String actual = generate("0248", "OM1122334455", "380", "INV-2026-69",
+                "2026-07-08", "100.00", "2100.00");
         if (!expected.equals(actual)) {
             throw new IllegalStateException(
-                    "Oman UUIDv5 self-test FAILED — expected " + expected + " but got " + actual);
+                    "Oman UUIDv5 golden vector FAILED — expected " + expected + " but got " + actual);
         }
     }
 

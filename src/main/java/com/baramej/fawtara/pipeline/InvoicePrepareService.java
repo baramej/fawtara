@@ -46,9 +46,12 @@ public class InvoicePrepareService {
     private final UuidGenerationStage uuidGenerationStage;
     private final XmlBuilderStage xmlBuilderStage;
     private final TddStage tddStage;
-    private final SchematronStage schematronStage;
+    private final OfficialValidationStage officialValidationStage;
     private final XmlSigningStage xmlSigningStage;
     private final QrCodeStage qrCodeStage;
+    private final RoutingService routingService;
+    private final com.baramej.fawtara.qr.SellerUuidService sellerUuidService;
+    private final com.baramej.fawtara.config.QrProperties qrProperties;
 
     private static final Pattern RULE_ID = Pattern.compile("^\\s*\\[?([A-Z]{2,4}(?:-[A-Z0-9]+)+)\\]?\\s*[:\\]]?");
 
@@ -74,6 +77,34 @@ public class InvoicePrepareService {
 
         // ── Stages (all local, deterministic) ─────────────────────
         if (!step("Business validation", businessValidationStage::execute, ctx)) { fail(invoiceUuid, ctx); return; }
+
+        // Routing before XML — buyer EndpointID depends on it. Lookup outage → exception → retry topic.
+        RoutingService.RoutingDecision route = routingService.decide(invoice);
+        invoice.setRoutingScenario(route.scenario().name());
+        invoice.setReceiverParticipantId(route.receiverParticipantId());
+        // BTOM-004 Seller UUID — B2C (IBR-173-OM): compute if missing, verify if supplied by C1
+        if (route.scenario() == com.baramej.fawtara.domain.RoutingScenario.B2C) {
+            String computed = sellerUuidService.compute(invoice);
+            String given = invoice.getSellerUuid();
+            if (given == null || given.isBlank()) {
+                invoice.setSellerUuid(computed);
+            } else if (!given.trim().equalsIgnoreCase(computed)) {
+                String msg = "Seller UUID (BTOM-004) " + given + " does not match the SA App. D formula — expected "
+                        + computed + " for input [" + com.baramej.fawtara.qr.OmanQrCode
+                        .sellerUuidInput(sellerUuidService.fieldsFor(invoice)) + "]";
+                if (qrProperties.isEnforceSellerUuid()) {
+                    ctx.setShouldContinue(false);
+                    ctx.setFailureStatus("VALIDATION_FAILED");
+                    ctx.setFailureReason("IBR-173-OM: " + msg);
+                    fail(invoiceUuid, ctx);
+                    return;
+                }
+                lifecycle.replaceFindings(invoiceUuid, FindingEnums.Source.BUSINESS, List.of(
+                        InvoiceFinding.builder()
+                                .severity(FindingEnums.Severity.WARNING.name())
+                                .ruleId("BTOM-004").message(msg).build()));
+            }
+        }
         if (!step("UUID v5", uuidGenerationStage::execute, ctx))                 { fail(invoiceUuid, ctx); return; }
         invoice.setInvoiceUuidV5(ctx.getInvoiceUuidV5());                         // in-memory only
         if (!step("XML build", xmlBuilderStage::execute, ctx))                   { fail(invoiceUuid, ctx); return; }
@@ -87,7 +118,9 @@ public class InvoicePrepareService {
             return;
         }
 
-        if (!step("Schematron", schematronStage::execute, ctx))  { fail(invoiceUuid, ctx); return; }
+        boolean valid = step("Official validation", officialValidationStage::execute, ctx);
+        recordValidationFindings(invoiceUuid, ctx);
+        if (!valid) { fail(invoiceUuid, ctx); return; }
         if (!step("Signing", xmlSigningStage::execute, ctx))     { fail(invoiceUuid, ctx); return; }
         if (!step("QR code", qrCodeStage::execute, ctx))         { fail(invoiceUuid, ctx); return; }
 
@@ -107,8 +140,21 @@ public class InvoicePrepareService {
             fresh.setMinioQrKey(qrKey);
             fresh.setMinioTddKey(tddKey);
             fresh.setErrorDetail(null);
+            fresh.setRoutingScenario(route.scenario().name());
+            fresh.setReceiverParticipantId(route.receiverParticipantId());
+            fresh.setSellerUuid(invoice.getSellerUuid());
+            if (!route.sendToC3()) {
+                fresh.setDeliveryStatus(com.baramej.fawtara.domain.DeliveryStatus.NOT_APPLICABLE.name());
+            }
             fresh.setStatus(InvoiceStatus.TRANSMITTING.name());
             invoiceRepository.save(fresh);
+
+            eventRepository.save(InvoiceEvent.builder()
+                    .invoiceUuid(invoiceUuid).eventType("ROUTING")
+                    .toStatus(route.scenario().name())
+                    .actor("pipeline")
+                    .detail(route.receiverParticipantId() + " — " + route.reason())
+                    .build());
 
             eventRepository.save(InvoiceEvent.builder()
                     .invoiceUuid(invoiceUuid).eventType("STATUS")
@@ -117,8 +163,9 @@ public class InvoicePrepareService {
                     .detail("prepared — uuidV5=" + ctx.getInvoiceUuidV5() + ", tddUuid=" + ctx.getTddUuid())
                     .build());
 
-            // Phase 2: routing decides whether the invoice goes to C3 (TDD-only scenarios)
-            outboxService.enqueue(invoiceUuid, Topics.INVOICE_TRANSMIT, vatin, invoiceUuid);
+            if (route.sendToC3()) {
+                outboxService.enqueue(invoiceUuid, Topics.INVOICE_TRANSMIT, vatin, invoiceUuid);
+            }
             outboxService.enqueue(invoiceUuid, Topics.TDD_TRANSMIT, vatin, invoiceUuid);
         });
 
@@ -146,9 +193,12 @@ public class InvoicePrepareService {
         boolean dataProblem = "VALIDATION_FAILED".equals(fs) || "SCHEMATRON_FAILED".equals(fs);
         String reason = ctx.getFailureReason() != null ? ctx.getFailureReason() : "Unknown failure";
 
-        lifecycle.replaceFindings(invoiceUuid,
-                dataProblem ? FindingEnums.Source.BUSINESS : FindingEnums.Source.SYSTEM,
-                toFindings(reason, fs));
+        // Official validation already stored its rule-level findings (PINT / TDD)
+        if (!"SCHEMATRON_FAILED".equals(fs)) {
+            lifecycle.replaceFindings(invoiceUuid,
+                    dataProblem ? FindingEnums.Source.BUSINESS : FindingEnums.Source.SYSTEM,
+                    toFindings(reason, fs));
+        }
 
         lifecycle.transition(invoiceUuid,
                 dataProblem ? InvoiceStatus.VALIDATION_FAILED : InvoiceStatus.FAILED,
@@ -178,5 +228,13 @@ public class InvoicePrepareService {
                     .ruleId(failureStatus).message(reason).build());
         }
         return out;
+    }
+    private void recordValidationFindings(String invoiceUuid, ProcessingContext ctx) {
+        if (ctx.getPintFindings() != null) {
+            lifecycle.replaceFindings(invoiceUuid, FindingEnums.Source.PINT, ctx.getPintFindings());
+        }
+        if (ctx.getTddFindings() != null) {
+            lifecycle.replaceFindings(invoiceUuid, FindingEnums.Source.TDD, ctx.getTddFindings());
+        }
     }
 }

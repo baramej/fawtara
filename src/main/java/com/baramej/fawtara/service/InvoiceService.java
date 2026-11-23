@@ -125,13 +125,10 @@ public class InvoiceService {
                             ? request.getBuyerAddress().getCountryCode() : null;
                 }
 
-                String sellerUuid = null;
-                if ("B2C".equals(request.getTransactionType())) {
-                    sellerUuid = request.getSellerUuid();
-                    if (sellerUuid == null || sellerUuid.isBlank()) {
-                        sellerUuid = generateSellerUuid(request.getSellerVatin()); // corrected in Phase 2
-                    }
-                }
+                // Seller UUID (BTOM-004): kept as supplied by C1; computed + verified in the pipeline
+                String sellerUuid = "B2C".equals(request.getTransactionType())
+                        && request.getSellerUuid() != null && !request.getSellerUuid().isBlank()
+                        ? request.getSellerUuid().trim() : null;
 
                 List<InvoiceLine> lines = calculationService.buildLines(invoiceUuid, request.getLines());
                 List<InvoiceVatBreakdown> vatBreakdown = calculationService.buildVatBreakdown(invoiceUuid, lines);
@@ -184,6 +181,9 @@ public class InvoiceService {
                         .buyerContactName(request.getBuyerContactName())
                         .buyerContactPhone(request.getBuyerContactPhone())
                         .buyerContactEmail(request.getBuyerContactEmail())
+                        .deemedSupplyNotShared(Boolean.TRUE.equals(request.getDeemedSupplyNotShared()))
+                        .buyerParticipantId(request.getBuyerParticipantId() == null
+                                || request.getBuyerParticipantId().isBlank() ? null : request.getBuyerParticipantId().trim())
                         .precedingInvoiceNumber(request.getPrecedingInvoice() != null
                                 ? request.getPrecedingInvoice().getPrecedingInvoiceNumber() : null)
                         .precedingInvoiceUuid(request.getPrecedingInvoice() != null
@@ -282,34 +282,5 @@ public class InvoiceService {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
-    private static final UUID SELLER_NAMESPACE =
-            UUID.fromString("e0bc4ac8-b025-46e5-a76d-0c893fc3027e");
 
-    private String generateSellerUuid(String sellerVatin) {
-        try {
-            java.security.MessageDigest sha1 =
-                    java.security.MessageDigest.getInstance("SHA-1");
-            byte[] namespaceBytes = new byte[16];
-            long msb = SELLER_NAMESPACE.getMostSignificantBits();
-            long lsb = SELLER_NAMESPACE.getLeastSignificantBits();
-            for (int i = 0; i < 8; i++) {
-                namespaceBytes[i]     = (byte) (msb >>> (56 - i * 8));
-                namespaceBytes[i + 8] = (byte) (lsb >>> (56 - i * 8));
-            }
-            String seed = "seller:" + (sellerVatin == null ? "" : sellerVatin.trim());
-            sha1.update(namespaceBytes);
-            sha1.update(seed.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            byte[] hash = sha1.digest();
-            hash[6] &= 0x0f;
-            hash[6] |= 0x50;
-            hash[8] &= 0x3f;
-            hash[8] |= 0x80;
-            long m = 0, l = 0;
-            for (int i = 0; i < 8; i++) m = (m << 8) | (hash[i] & 0xff);
-            for (int i = 8; i < 16; i++) l = (l << 8) | (hash[i] & 0xff);
-            return new UUID(m, l).toString();
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new RuntimeException("SHA-1 not available", e);
-        }
-    }
 }

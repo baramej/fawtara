@@ -44,6 +44,8 @@ public class TransmissionService {
     private final PeppolInvoiceSender invoiceSender;
     private final TddSubmissionService tddSubmissionService;
     private final OdooWebhookService odooWebhookService;
+    private final com.baramej.fawtara.validation.OfficialValidator officialValidator;
+
 
     @Value("${fawtara.peppol.mock-clearance:false}")
     private boolean mockNetwork;
@@ -53,6 +55,11 @@ public class TransmissionService {
 
     @Value("${fawtara.peppol.ap-participant-id:0248:POM001182}")
     private String apParticipantId;
+
+    private final TddRevisionService tddRevisionService;
+
+    @Value("${fawtara.peppol.mock-mls:AB}")
+    private String mockMls;
 
     private static final Set<InvoiceStatus> TRANSMITTABLE =
             Set.of(InvoiceStatus.TRANSMITTING, InvoiceStatus.AWAITING_MLS);
@@ -83,9 +90,7 @@ public class TransmissionService {
         Transmission t = newTransmission(inv, kind, null, xml, inv.getMinioXmlKey());
 
         if (mockNetwork) {
-            completeMock(t);
-            lifecycle.updateDelivery(invoiceUuid, DeliveryStatus.AB, "mock", "mock network — transmission " + t.getTransmissionId());
-            odooWebhookService.pushStatusUpdate(invoiceUuid, null, null, null);
+            mockOutcome(t, invoiceUuid, false, null);
             return;
         }
 
@@ -114,29 +119,65 @@ public class TransmissionService {
     // ══ TDD → C5 ═════════════════════════════════════════════════
 
     public void transmitTdd(String invoiceUuid) throws Exception {
-        Invoice inv = load(invoiceUuid);
-        if (!TRANSMITTABLE.contains(InvoiceStatus.of(inv.getStatus()))) {
-            log.info("TDD transmit skipped — {} is {}", invoiceUuid, inv.getStatus());
-            return;
-        }
-        TaxStatus ts = TaxStatus.valueOf(inv.getTaxStatus());
-        if (ts != TaxStatus.PENDING && ts != TaxStatus.FAILED) {
-            log.info("TDD transmit skipped — {} tax already {}", invoiceUuid, ts);
-            return;
-        }
-        if (alreadySent(invoiceUuid, DocKind.TDD)) return;
+        transmitTdd(invoiceUuid, TddType.S);
+    }
 
-        String tddXml = new String(minioService.download(inv.getMinioTddKey(), minioProperties.getBucketXml()),
+    /**
+     * S = Submit (normal), R = Resubmit (after C5 rejection / correction),
+     * D = Disregard (after C3 rejection / C4 unreachable).
+     */
+    public void transmitTdd(String invoiceUuid, TddType type) throws Exception {
+        Invoice inv = load(invoiceUuid);
+
+        if (type == TddType.S) {
+            if (!TRANSMITTABLE.contains(InvoiceStatus.of(inv.getStatus()))) {
+                log.info("TDD transmit skipped — {} is {}", invoiceUuid, inv.getStatus());
+                return;
+            }
+            TaxStatus ts = TaxStatus.valueOf(inv.getTaxStatus());
+            if (ts != TaxStatus.PENDING && ts != TaxStatus.FAILED) {
+                log.info("TDD transmit skipped — {} tax already {}", invoiceUuid, ts);
+                return;
+            }
+            if (DeliveryStatus.RE.name().equals(inv.getDeliveryStatus())) {
+                lifecycle.note(invoiceUuid, "TDD_NOT_SENT", "system",
+                        "Invoice rejected by receiver AP — Submit TDD suppressed");
+                return;
+            }
+        } else if (!hasSubmittedTdd(invoiceUuid)) {
+            log.info("TDD {} skipped — no Submit TDD was ever sent for {}", type, invoiceUuid);
+            lifecycle.note(invoiceUuid, "TDD_" + type + "_SKIPPED", "system", "No Submit TDD at C5 to revise");
+            return;
+        }
+        if (alreadySent(invoiceUuid, DocKind.TDD, type)) return;
+
+        String original = new String(minioService.download(inv.getMinioTddKey(), minioProperties.getBucketXml()),
                 StandardCharsets.UTF_8);
-        Transmission t = newTransmission(inv, DocKind.TDD, TddType.S, tddXml, inv.getMinioTddKey());
+        String tddXml = original;
+        String payloadKey = inv.getMinioTddKey();
+        if (type != TddType.S) {
+            TddRevisionService.Revised r = tddRevisionService.revise(original, type.name());
+            tddXml = r.xml();
+            var check = officialValidator.validate(
+                    com.baramej.fawtara.validation.OfficialValidator.Profile.TDD, tddXml);
+            if (!check.isValid()) {
+                lifecycle.replaceFindings(invoiceUuid, FindingEnums.Source.TDD,
+                        com.baramej.fawtara.validation.OfficialValidator.toInvoiceFindings(check));
+                lifecycle.note(invoiceUuid, "TDD_" + type + "_INVALID", "system",
+                        check.fatalCount() + " TDD rule(s) failed — not sent");
+                return;   // permanent: no retry
+            }
+            payloadKey = minioService.uploadTdd(inv.getCompanyVatin(),
+                    invoiceUuid + "-" + type + "-" + r.tddUuid().substring(0, 8), tddXml);
+        }
+
+        Transmission t = newTransmission(inv, DocKind.TDD, type, tddXml, payloadKey);
         t.setSenderId(apParticipantId);
         t.setDocumentTypeId(TDD_DOCTYPE);
         t.setProcessId("urn:peppol:taxreporting");
 
         if (mockNetwork) {
-            completeMock(t);
-            lifecycle.updateTax(invoiceUuid, TaxStatus.AB, "mock", "mock network — transmission " + t.getTransmissionId());
-            odooWebhookService.pushStatusUpdate(invoiceUuid, null, null, null);
+            mockOutcome(t, invoiceUuid, true, type);
             return;
         }
 
@@ -149,19 +190,22 @@ public class TransmissionService {
         }
         if (!ok) {
             markFailed(t, "TDD AS4 send not successful");
-            throw new TransientFailureException("TDD AS4 send not successful — invoice " + invoiceUuid);
+            throw new TransientFailureException("TDD (" + type + ") AS4 send not successful — invoice " + invoiceUuid);
         }
         markSent(t);
-        lifecycle.updateTax(invoiceUuid, TaxStatus.TDD_SENT, "as4",
-                "transmission " + t.getTransmissionId() + " — awaiting C5 MLS");
+        String detail = "TDD " + type + " transmission " + t.getTransmissionId() + " — awaiting C5 MLS";
+        if (type == TddType.D) lifecycle.note(invoiceUuid, "TDD_D_SENT", "as4", detail);
+        else                   lifecycle.updateTax(invoiceUuid, TaxStatus.TDD_SENT, "as4", detail);
         odooWebhookService.pushStatusUpdate(invoiceUuid, null, null, null);
     }
 
     // ══ Retries exhausted (called from DLT handler) ══════════════
 
-    public void markExhausted(String invoiceUuid, DocKind kind, String detail) {
+    public void markExhausted(String invoiceUuid, DocKind kind, TddType tddType, String detail) {
         String msg = "Transmission retries exhausted — " + detail;
-        if (kind == DocKind.TDD) {
+        if (kind == DocKind.TDD && tddType == TddType.D) {
+            lifecycle.note(invoiceUuid, "TDD_DISREGARD_FAILED", "pipeline", msg);
+        } else if (kind == DocKind.TDD) {
             lifecycle.replaceFindings(invoiceUuid, FindingEnums.Source.AS4, List.of(finding("TDD_RETRY_EXHAUSTED", msg, null)));
             lifecycle.updateTax(invoiceUuid, TaxStatus.FAILED, "pipeline", msg);
         } else {
@@ -173,14 +217,33 @@ public class TransmissionService {
 
     // ── Helpers ───────────────────────────────────────────────────
 
+    /** Latest outbound transmission of this kind (and TDD type) is SENT → don't send again. */
     private boolean alreadySent(String invoiceUuid, DocKind kind) {
-        boolean sent = transmissionRepository
-                .findFirstByInvoiceUuidAndDocKindAndDirectionOrderByCreatedAtDesc(
-                        invoiceUuid, kind.name(), Direction.OUTBOUND.name())
-                .map(t -> TxStatus.SENT.name().equals(t.getStatus()))
+        return alreadySent(invoiceUuid, kind, null);
+    }
+
+    private boolean alreadySent(String invoiceUuid, DocKind kind, TddType tddType) {
+        boolean sent = transmissionRepository.findByInvoiceUuidOrderByCreatedAtAsc(invoiceUuid).stream()
+                .filter(x -> Direction.OUTBOUND.name().equals(x.getDirection()))
+                .filter(x -> kind.name().equals(x.getDocKind()))
+                .filter(x -> tddType == null
+                        || tddType.name().equals(x.getTddType() == null ? "S" : x.getTddType()))
+                .reduce((a, b) -> b)
+                .map(x -> TxStatus.SENT.name().equals(x.getStatus()))
                 .orElse(false);
-        if (sent) log.info("{} for invoice {} already SENT — duplicate message ignored", kind, invoiceUuid);
+        if (sent) log.info("{}{} for invoice {} already SENT — duplicate message ignored",
+                kind, tddType != null ? "(" + tddType + ")" : "", invoiceUuid);
         return sent;
+    }
+
+    /** A Submit or Resubmit TDD has reached C5 (SENT, or SENT then timed out). */
+    private boolean hasSubmittedTdd(String invoiceUuid) {
+        return transmissionRepository.findByInvoiceUuidOrderByCreatedAtAsc(invoiceUuid).stream()
+                .anyMatch(x -> Direction.OUTBOUND.name().equals(x.getDirection())
+                        && DocKind.TDD.name().equals(x.getDocKind())
+                        && !"D".equals(x.getTddType())
+                        && (TxStatus.SENT.name().equals(x.getStatus())
+                        || TxStatus.MLS_TIMEOUT.name().equals(x.getStatus())));
     }
 
     private Transmission newTransmission(Invoice inv, DocKind kind, TddType tddType, String payload, String payloadKey) {
@@ -215,13 +278,34 @@ public class TransmissionService {
         transmissionRepository.save(t);
     }
 
-    private void completeMock(Transmission t) {
+    private void completeMock(Transmission t, String code) {
         t.setStatus(TxStatus.SENT.name());
         t.setSentAt(LocalDateTime.now());
-        t.setMlsCode("AB");
+        t.setMlsCode(code);
         t.setMlsReceivedAt(LocalDateTime.now());
         t.setCounterpartAp("MOCK");
         transmissionRepository.save(t);
+    }
+
+    /** Sandbox: mock-mls AB/AP = immediate MLS; NONE = stays SENT awaiting MLS (simulator / watchdog). */
+    private void mockOutcome(Transmission t, String invoiceUuid, boolean isTdd, TddType type) {
+        String code = mockMls == null ? "AB" : mockMls.trim().toUpperCase();
+        boolean auto = "AB".equals(code) || "AP".equals(code);
+        if (auto) {
+            completeMock(t, code);
+        } else {
+            t.setCounterpartAp("MOCK");
+            markSent(t);
+        }
+        String detail = "mock network — transmission " + t.getTransmissionId() + (auto ? ", MLS " + code : ", awaiting MLS");
+        if (!isTdd) {
+            lifecycle.updateDelivery(invoiceUuid, auto ? DeliveryStatus.valueOf(code) : DeliveryStatus.SENT, "mock", detail);
+        } else if (type == TddType.D) {
+            lifecycle.note(invoiceUuid, "TDD_D_SENT", "mock", detail);
+        } else {
+            lifecycle.updateTax(invoiceUuid, auto ? TaxStatus.valueOf(code) : TaxStatus.TDD_SENT, "mock", detail);
+        }
+        odooWebhookService.pushStatusUpdate(invoiceUuid, null, null, null);
     }
 
     private InvoiceFinding finding(String ruleId, String message, String transmissionId) {

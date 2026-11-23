@@ -246,6 +246,19 @@ public class InvoiceRequest {
     private String buyerVatin;
 
     /**
+     * Deemed supply (B2B) where the invoice must NOT be shared with the buyer.
+     * Routed TDD-only with substitute participant 0248:997770000096.
+     */
+    private Boolean deemedSupplyNotShared;
+
+    /**
+     * Explicit Peppol participant of a foreign buyer, "scheme:value" (e.g. 0088:5790000435951).
+     * If registered on Peppol the invoice is delivered to it; otherwise export substitute 997770000097.
+     */
+    @Pattern(regexp = "^$|^\\d{4}:.{1,100}$", message = "buyerParticipantId must be 'scheme:value', e.g. 0088:5790000435951")
+    private String buyerParticipantId;
+
+    /**
      * IBT-048 — Buyer VAT identifier. OPTIONAL.
      * For buyers registered under Oman VAT — their TRN.
      */

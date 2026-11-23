@@ -28,15 +28,8 @@ public class UuidGenerationStage {
 
     @PostConstruct
     void verifySpecVector() {
-        // PROBE MODE: buildName is temporarily using the no-trailing-blank variant,
-        // which does NOT reproduce the published spec example. Log, don't fail.
-        try {
-            OmInvoiceUuidV5.selfTest();
-            log.info("Oman Invoice UUIDv5 spec vector verified");
-        } catch (IllegalStateException e) {
-            log.warn("Oman Invoice UUIDv5 spec vector MISMATCH (expected while probing): {}",
-                    e.getMessage());
-        }
+        OmInvoiceUuidV5.selfTest();
+        log.info("Oman Invoice UUIDv5 golden vector verified");
     }
 
     public void execute(ProcessingContext ctx) {

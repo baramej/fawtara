@@ -38,6 +38,10 @@ public class ProcessingContext {
     // ── Stage 5 outputs ───────────────────────────────────────────
     private boolean schematronPassed;
     private String schematronErrors;
+    /** Official PINT-OM validation findings (fatal + warnings) */
+    private java.util.List<com.baramej.fawtara.entity.InvoiceFinding> pintFindings;
+    /** Official OM-TDD validation findings */
+    private java.util.List<com.baramej.fawtara.entity.InvoiceFinding> tddFindings;
 
     // ── Stage 6 outputs ───────────────────────────────────────────
     /** Signed XML as string */
