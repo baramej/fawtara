@@ -12,9 +12,19 @@ import org.springframework.stereotype.Component;
 public class TddStage {
 
     private final TddBuilderService tddBuilderService;
+    private final com.baramej.fawtara.config.PeppolProperties peppolProperties;
+    private final com.baramej.fawtara.repository.ClientRepository clientRepository;
 
-    // Receiving party for testbed — inject via @Value or config if needed
-    private static final String RECEIVING_PARTY_ID = "000006-TESTBED.3001";
+    /** Client-specific Tax Authority id if configured, else environment default. */
+    private String receivingPartyFor(com.baramej.fawtara.entity.Invoice invoice) {
+        if (invoice.getClientId() != null) {
+            String own = clientRepository.findByClientId(invoice.getClientId())
+                    .map(com.baramej.fawtara.entity.Client::getTaxAuthorityId)
+                    .orElse(null);
+            if (own != null && !own.isBlank()) return own;
+        }
+        return peppolProperties.getTaxAuthorityId();
+    }
 
     public void execute(ProcessingContext ctx) {
         String invoiceUuid = ctx.getInvoice().getInvoiceUuid();
@@ -31,7 +41,7 @@ public class TddStage {
                             ctx.getInvoice(),
                             ctx.getInvoiceUuidV5(),
                             ctx.getUnsignedXml(),
-                            RECEIVING_PARTY_ID,
+                            receivingPartyFor(ctx.getInvoice()),
                             TddBuilderService.REPORTER_ROLE_SENDER,
                             isSelfBilling);    // receivingPartyId — was incorrectly ctx.getUnsignedXml()
 

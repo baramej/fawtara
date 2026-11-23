@@ -50,10 +50,6 @@ public class ProcessingContext {
     /** TLV base64 string used as QR content */
     private String qrTlvBase64;
 
-    // ── Stage 8 outputs ───────────────────────────────────────────
-    /** Clearance ID from OTA */
-    private String clearanceId;
-
     // ── Processing state ──────────────────────────────────────────
     @Builder.Default
     private boolean shouldContinue = true;

@@ -22,7 +22,12 @@ public class InvoiceSummaryResponse {
     private String environment;
     private String invoiceTypeCode;
     private String transactionType;
-    private String clearanceId;
+    private String deliveryStatus;
+    private String taxStatus;
+    private String routingScenario;
+    private String receiverParticipantId;
+    private LocalDateTime transmittedAt;
+    private LocalDateTime completedAt;
     private String status;
     private String errorDetail;
 
@@ -69,7 +74,12 @@ public class InvoiceSummaryResponse {
                 .environment(inv.getEnvironment())
                 .invoiceTypeCode(inv.getInvoiceTypeCode())
                 .transactionType(inv.getTransactionType())
-                .clearanceId(inv.getClearanceId())
+                .deliveryStatus(inv.getDeliveryStatus())
+                .taxStatus(inv.getTaxStatus())
+                .routingScenario(inv.getRoutingScenario())
+                .receiverParticipantId(inv.getReceiverParticipantId())
+                .transmittedAt(inv.getTransmittedAt())
+                .completedAt(inv.getCompletedAt())
                 .status(inv.getStatus())
                 .errorDetail(inv.getErrorDetail())
                 .issueDate(inv.getIssueDate())

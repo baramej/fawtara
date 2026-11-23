@@ -312,7 +312,7 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
                     invoice,
                     invoice.getInvoiceUuidV5(),
                     invoiceXml,
-                    "000006-TESTBED.3001",
+                    SpringContextHolder.getBean(com.baramej.fawtara.config.PeppolProperties.class).getTaxAuthorityId(),
                     TddBuilderService.REPORTER_ROLE_RECEIVER,
                     isSelfBilling);
 
@@ -440,7 +440,10 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
             log.debug("Built MLS XML:\n{}", mlsXml);
 
             byte[] mlsBytes = mlsXml.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            String c2EndpointUrl = "https://phase4-controller.testbed.peppol.org/rcv1";
+            com.baramej.fawtara.config.PeppolProperties peppolProps =
+                    SpringContextHolder.getBean(com.baramej.fawtara.config.PeppolProperties.class);
+            String override = peppolProps.getMlsEndpointOverride();
+            boolean useOverride = override != null && !override.isBlank();
 
             javax.xml.parsers.DocumentBuilderFactory dbf =
                     javax.xml.parsers.DocumentBuilderFactory.newInstance();
@@ -450,9 +453,9 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
                     .getDocumentElement();
 
             log.info("Sending MLS ({}) — fromPartyID: {}, toPartyID: {}, endpoint: {}",
-                    responseCode, ourApCn, toPartyId, c2EndpointUrl);
+                    responseCode, ourApCn, toPartyId, useOverride ? override : "SMP lookup");
 
-            EAS4UserMessageSendResult result = Phase4PeppolSender.builder()
+            var mlsBuilder = Phase4PeppolSender.builder()
                     .cryptoFactory(cryptoFactory)
                     .senderParticipantID(senderPid)
                     .receiverParticipantID(receiverPid)   // ← MLS_TO participant ID
@@ -466,16 +469,24 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
                     .senderPartyID(ourApCn)
                     .fromPartyIDType("urn:fdc:peppol.eu:2017:identifiers:ap")
                     .toPartyIDType("urn:fdc:peppol.eu:2017:identifiers:ap")
-                    .toPartyID(toPartyId)                 // ← AS4 cert CN of the testbed AP
+                    .toPartyID(toPartyId)
                     .sbdhType("ApplicationResponse")
                     .sbdhTypeVersion("2.1")
                     .sbdhStandard("urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2")
                     .sbdhInstanceIdentifier(UUID.randomUUID().toString())
                     .countryC1("OM")
                     .payload(mlsElement)
-                    .receiverEndpointDetails(senderApCert, c2EndpointUrl)
-                    .checkReceiverAPCertificate(false)
-                    .sendMessageAndCheckForReceipt();
+                    .checkReceiverAPCertificate(peppolProps.isCheckReceiverApCertificate());
+
+            if (useOverride) {
+                mlsBuilder.receiverEndpointDetails(senderApCert, override);
+            } else {
+                mlsBuilder.smpClient(SpringContextHolder
+                        .getBean(com.baramej.fawtara.peppol.PeppolNetwork.class)
+                        .smpClient(receiverPid));
+            }
+
+            EAS4UserMessageSendResult result = mlsBuilder.sendMessageAndCheckForReceipt();
 
             log.info("MLS transmission result: {}", result);
 

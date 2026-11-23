@@ -177,32 +177,26 @@ public class PdfInvoiceService {
     // ── Status banner ─────────────────────────────────────────────
 
     private void addStatusBanner(Document doc, Invoice invoice) {
-        if ("CLEARED".equals(invoice.getStatus())
-                && invoice.getClearanceId() != null) {
-
-            Table banner = new Table(
-                    UnitValue.createPercentArray(new float[]{100}))
-                    .setWidth(UnitValue.createPercentValue(100))
-                    .setMarginBottom(12);
-
-            Cell cell = new Cell()
-                    .setBackgroundColor(new DeviceRgb(230, 255, 230))
-                    .setBorder(new SolidBorder(COLOR_ACCENT, 1))
-                    .setPadding(8);
-
-            cell.add(new Paragraph(
-                    "✓  CLEARED BY OMAN TAX AUTHORITY")
-                    .setFontSize(10)
-                    .setBold()
-                    .setFontColor(COLOR_ACCENT));
-            cell.add(new Paragraph(
-                    "Clearance ID: " + invoice.getClearanceId())
-                    .setFontSize(9)
-                    .setFontColor(COLOR_ACCENT));
-
-            banner.addCell(cell);
-            doc.add(banner);
+        if (!"COMPLETED".equals(invoice.getStatus()) || invoice.getInvoiceUuidV5() == null) {
+            return;
         }
+
+        Table banner = new Table(UnitValue.createPercentArray(new float[]{100}))
+                .setWidth(UnitValue.createPercentValue(100))
+                .setMarginBottom(12);
+
+        Cell cell = new Cell()
+                .setBackgroundColor(new DeviceRgb(230, 255, 230))
+                .setBorder(new SolidBorder(COLOR_ACCENT, 1))
+                .setPadding(8);
+
+        cell.add(new Paragraph("✓  REPORTED TO OMAN TAX AUTHORITY (FAWTARA)")
+                .setFontSize(10).setBold().setFontColor(COLOR_ACCENT));
+        cell.add(new Paragraph("Invoice UUID: " + invoice.getInvoiceUuidV5())
+                .setFontSize(9).setFontColor(COLOR_ACCENT));
+
+        banner.addCell(cell);
+        doc.add(banner);
     }
 
     // ── Seller + Buyer ────────────────────────────────────────────

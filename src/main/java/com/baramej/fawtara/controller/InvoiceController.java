@@ -42,12 +42,15 @@ public class InvoiceController {
     private final MinioService minioService;
     private final MinioProperties minioProperties;
     private final PdfInvoiceService pdfInvoiceService;
+    private final com.baramej.fawtara.service.InvoiceTimelineService timelineService;
+
 
     // ── POST /api/v1/invoice ───────────────────────────────────
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
     public Mono<InvoiceResponse> submit(
             @Valid @RequestBody InvoiceRequest request,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             HttpServletRequest httpRequest) {
 
         Client client = (Client) httpRequest.getAttribute("authenticatedClient");
@@ -58,7 +61,7 @@ public class InvoiceController {
         }
 
         return invoiceService.accept(request, client,
-                resolveSource(httpRequest), resolveEnvironment(httpRequest));
+                resolveSource(httpRequest), resolveEnvironment(httpRequest), idempotencyKey);
     }
 
     // ── POST /api/v1/invoice/batch ─────────────────────────────
@@ -98,9 +101,12 @@ public class InvoiceController {
                     validateBatchRow(req, rowNum);
 
                     // Accept the invoice (same as single submit)
+                    // Same intake path as single submit — own transaction per row.
+                    // Per-row idempotency key = batchReference + row number (safe re-upload).
+                    String rowKey = batchRequest.getBatchReference() != null
+                            ? batchRequest.getBatchReference() + "#" + rowNum : null;
                     InvoiceResponse response = invoiceService
-                            .accept(req, client, source, environment)
-                            .block();
+                            .acceptSync(req, client, source, environment, rowKey);
 
                     results.add(BatchInvoiceResponse.BatchItemResult.builder()
                             .rowNumber(rowNum)
@@ -118,7 +124,8 @@ public class InvoiceController {
                             .rowNumber(rowNum)
                             .invoiceNumber(req.getInvoiceNumber())
                             .status("REJECTED")
-                            .errorMessage(e.getMessage())
+                            .errorMessage(e instanceof ResponseStatusException rse
+                                    ? rse.getReason() : e.getMessage())
                             .build());
                     rejected++;
                 }
@@ -260,6 +267,33 @@ public class InvoiceController {
         }).subscribeOn(Schedulers.boundedElastic());
     }
 
+    // ── GET /api/v1/invoice/{invoiceUuid}/timeline ─────────────
+    @GetMapping("/{invoiceUuid}/timeline")
+    public Mono<ResponseEntity<java.util.Map<String, Object>>> getTimeline(
+            @PathVariable String invoiceUuid,
+            HttpServletRequest httpRequest) {
+
+        Client client = (Client) httpRequest.getAttribute("authenticatedClient");
+
+        return Mono.fromCallable(() -> {
+            Invoice invoice = invoiceRepository.findByInvoiceUuid(invoiceUuid)
+                    .orElseThrow(() -> new ResponseStatusException(
+                            HttpStatus.NOT_FOUND, "Invoice not found: " + invoiceUuid));
+
+            if (client != null
+                    && !"BARAMEJ_ADMIN".equals(client.getVatin())
+                    && !client.getClientId().equals(invoice.getClientId())) {
+                throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+            }
+
+            java.util.Map<String, Object> body = timelineService.timeline(invoiceUuid);
+            body.put("status", invoice.getStatus());
+            body.put("deliveryStatus", invoice.getDeliveryStatus());
+            body.put("taxStatus", invoice.getTaxStatus());
+            return ResponseEntity.ok(body);
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
     // ── GET /api/v1/invoice/{invoiceUuid}/pdf ──────────────────
     @GetMapping(value = "/{invoiceUuid}/pdf",
             produces = MediaType.APPLICATION_PDF_VALUE)
@@ -283,10 +317,9 @@ public class InvoiceController {
                         "Access denied");
             }
 
-            if (!"CLEARED".equals(invoice.getStatus())) {
+            if (invoice.getMinioXmlKey() == null) {
                 throw new ResponseStatusException(HttpStatus.CONFLICT,
-                        "PDF only available for CLEARED invoices. Status: "
-                                + invoice.getStatus());
+                        "PDF available once the invoice is signed. Status: " + invoice.getStatus());
             }
 
             List<InvoiceLine> lines = invoiceLineRepository

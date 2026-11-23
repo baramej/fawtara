@@ -87,6 +87,22 @@ public class KafkaConfig {
         return factory;
     }
 
+    /**
+     * Factory for the pipeline listeners (@RetryableTopic).
+     * RECORD ack: offset committed after each successful record;
+     * retry/DLT error handling is installed by the retry-topic infrastructure.
+     */
+    @Bean
+    public ConcurrentKafkaListenerContainerFactory<String, String> pipelineListenerFactory(
+            ConsumerFactory<String, String> consumerFactory) {
+        ConcurrentKafkaListenerContainerFactory<String, String> factory =
+                new ConcurrentKafkaListenerContainerFactory<>();
+        factory.setConsumerFactory(consumerFactory);
+        factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
+        factory.setConcurrency(3);
+        return factory;
+    }
+
     // ── Producer configuration ────────────────────────────────────
 
     @Bean
@@ -97,8 +113,11 @@ public class KafkaConfig {
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
         // Wait for all replicas to acknowledge — no message loss
         props.put(ProducerConfig.ACKS_CONFIG, "all");
-        // Retry on transient failures
-        props.put(ProducerConfig.RETRIES_CONFIG, 3);
+        // Idempotent producer — broker de-duplicates producer retries
+        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        props.put(ProducerConfig.RETRIES_CONFIG, Integer.MAX_VALUE);
+        props.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, 5);
+        props.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, 120_000);
         return new DefaultKafkaProducerFactory<>(props);
     }
 

@@ -31,6 +31,7 @@ import java.util.Enumeration;
 public class As4ReceivingController {
 
     private final IAS4CryptoFactory as4CryptoFactory;
+    private final com.baramej.fawtara.config.PeppolProperties peppolProperties;
 
     @jakarta.annotation.PostConstruct
     public void initPhase4() {
@@ -154,9 +155,7 @@ public class As4ReceivingController {
                 handler.setPModeResolver(
                         new com.helger.phase4.model.pmode.resolve
                                 .AS4DefaultPModeResolver("peppol"));
-                handler.setIncomingReceiverConfiguration(
-                        () -> "https://anointer-wanted-yo-yo.ngrok-free.dev/as4"
-                );
+                handler.setIncomingReceiverConfiguration(peppolProperties::getApEndpointUrl);
                 handler.handleRequest(
                         new ByteArrayInputStream(requestBody),
                         headerMap,

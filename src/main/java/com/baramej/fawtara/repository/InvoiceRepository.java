@@ -5,6 +5,12 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 import java.util.Optional;
 import java.util.List;
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+
 
 @Repository
 public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
@@ -29,4 +35,15 @@ public interface InvoiceRepository extends JpaRepository<Invoice, Long> {
 
     List<Invoice> findByClientIdAndUpdatedAtAfterOrderByUpdatedAtAsc(
             String clientId, java.time.LocalDateTime since);
+
+    Optional<Invoice> findByClientIdAndIdempotencyKey(String clientId, String idempotencyKey);
+
+    /** Active (guarded) invoice with the same business identity, if any. */
+    Optional<Invoice> findFirstByCompanyVatinAndInvoiceNumberAndInvoiceTypeCodeAndEnvironmentAndDupGuardTrue(
+            String companyVatin, String invoiceNumber, String invoiceTypeCode, String environment);
+
+    /** SELECT … FOR UPDATE — serialises concurrent status updates on one invoice. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT i FROM Invoice i WHERE i.invoiceUuid = :uuid")
+    Optional<Invoice> lockByInvoiceUuid(@Param("uuid") String uuid);
 }

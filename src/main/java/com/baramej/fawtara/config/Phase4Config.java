@@ -23,6 +23,9 @@ public class Phase4Config {
     @Value("${fawtara.signing.keystore-password}")
     private String keystorePassword;
 
+    @Value("${fawtara.peppol.mode:TESTBED}")
+    private String peppolMode;
+
     @Bean
     public IAS4CryptoFactory as4CryptoFactory() {
         try {
@@ -52,11 +55,14 @@ public class Phase4Config {
             trustKS.load(null, null);
             int i = 0;
 
-            for (X509Certificate caCert :
-                    PeppolTrustedCA.peppolTestAP()
-                            .getAllTrustedAPCertificates().getAllTrustedCACertificates()) {
+            boolean production = "PRODUCTION".equalsIgnoreCase(peppolMode);
+            var apCas = production
+                    ? PeppolTrustedCA.peppolProductionAP().getAllTrustedAPCertificates().getAllTrustedCACertificates()
+                    : PeppolTrustedCA.peppolTestAP().getAllTrustedAPCertificates().getAllTrustedCACertificates();
+            log.info("Peppol AP trust anchors: {}", production ? "PRODUCTION" : "TEST");
+            for (X509Certificate caCert : apCas) {
                 trustKS.setCertificateEntry(
-                        "peppol-test-ap-ca-" + (i++), caCert);
+                        "peppol-ap-ca-" + (i++), caCert);
                 log.info("Trust CA added: {}",
                         caCert.getSubjectX500Principal().getName());
             }

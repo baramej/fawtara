@@ -3,13 +3,17 @@ package com.baramej.fawtara.tdd;
 import com.baramej.fawtara.entity.Invoice;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
-
+import com.baramej.fawtara.config.PeppolProperties;
+import lombok.RequiredArgsConstructor;
 import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @Service
 @Slf4j
+@RequiredArgsConstructor
 public class TddBuilderService {
+
+    private final PeppolProperties peppolProperties;
 
     private static final String TDD_NS  = "urn:peppol:schema:om-taxdata:1.0";
     private static final String CBC_NS  = "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2";
@@ -42,19 +46,19 @@ public class TddBuilderService {
 
 
     public TddResult buildTdd(Invoice invoice, String invoiceUuidV5,
-                              String invoiceXml, String receivingPartyId) {
-        return buildTdd(invoice, invoiceUuidV5, invoiceXml, receivingPartyId, REPORTER_ROLE_SENDER, false);
-    }
-
-    public TddResult buildTdd(Invoice invoice, String invoiceUuidV5,
-                              String invoiceXml, String receivingPartyId,
-                              String reporterRole) {
-        return buildTdd(invoice, invoiceUuidV5, invoiceXml, receivingPartyId, reporterRole, false);
-    }
-
-    public TddResult buildTdd(Invoice invoice, String invoiceUuidV5,
                               String invoiceXml, String receivingPartyId,
                               String reporterRole, boolean isSelfBilling) {
+        return buildTdd(invoice, invoiceUuidV5, invoiceXml, receivingPartyId,
+                reporterRole, isSelfBilling, DOCTYPE_SUBMIT);
+    }
+
+    /**
+     * @param documentTypeCode TDD-dtc: S = Submit, R = Resubmit, D = Disregard
+     */
+    public TddResult buildTdd(Invoice invoice, String invoiceUuidV5,
+                              String invoiceXml, String receivingPartyId,
+                              String reporterRole, boolean isSelfBilling,
+                              String documentTypeCode) {
         if (invoiceXml == null || invoiceXml.isBlank()) {
             throw new IllegalArgumentException(
                     "[ibr-tdd-23] invoiceXml is required — pxs:SourceDocument must always be present. " +
@@ -65,10 +69,19 @@ public class TddBuilderService {
                     "Unsupported reporterRole '" + reporterRole + "' — expected '" + REPORTER_ROLE_SENDER
                             + "' or '" + REPORTER_ROLE_RECEIVER + "' per TDD-rr.gc");
         }
+        if (!"S".equals(documentTypeCode) && !"R".equals(documentTypeCode) && !"D".equals(documentTypeCode)) {
+            throw new IllegalArgumentException("Unsupported TDD DocumentTypeCode '" + documentTypeCode
+                    + "' — expected S, R or D per TDD-dtc");
+        }
+
         String tddUuid = UUID.randomUUID().toString();
-        String xml = buildTddXml(tddUuid, invoiceUuidV5, invoice, invoiceXml, receivingPartyId, reporterRole, isSelfBilling);
-        log.info("TDD built — invoice uuid: {}, tdd uuid: {}, type: {}, receivingParty: {}, reporterRole: {}, isSelfBilling: {}",
-                invoice.getInvoiceUuid(), tddUuid, invoice.getInvoiceTypeCode(), receivingPartyId, reporterRole, isSelfBilling);
+        String xml = buildTddXml(tddUuid, invoiceUuidV5, invoice, invoiceXml,
+                receivingPartyId, reporterRole, isSelfBilling, documentTypeCode);
+
+        log.info("TDD built — invoice uuid: {}, tdd uuid: {}, type: {}, docTypeCode: {}, receivingParty: {}, reporterRole: {}, isSelfBilling: {}",
+                invoice.getInvoiceUuid(), tddUuid, invoice.getInvoiceTypeCode(), documentTypeCode,
+                receivingPartyId, reporterRole, isSelfBilling);
+
         return new TddResult(tddUuid, xml);
     }
 
@@ -77,7 +90,7 @@ public class TddBuilderService {
     private String buildTddXml(String tddUuid, String invoiceUuidV5,
                                Invoice invoice, String invoiceXml,
                                String receivingPartyId, String reporterRole,
-                               boolean isSelfBilling) {
+                               boolean isSelfBilling, String documentTypeCode) {
         String currency = invoice.getCurrencyCode();
 
         // Invoice's OWN issue date/time — used only inside ReportedDocument,
@@ -103,7 +116,9 @@ public class TddBuilderService {
         // 02 (Receiver) → you received the invoice → report under YOUR OWN AP
         //                  identity, not the buyer's VATIN from the invoice
         boolean isReceiver = REPORTER_ROLE_RECEIVER.equals(reporterRole);
-        String reportingPartyVatin = isReceiver ? OWN_AP_PARTICIPANT_VALUE : OWN_AP_PARTICIPANT_VALUE;
+        // Testbed-confirmed: ReportingParty = our AP id for both roles (configurable)
+        String reportingPartyVatin = peppolProperties.getTddReportingParty();
+
         StringBuilder sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<pxs:TaxData\n");
@@ -118,7 +133,7 @@ public class TddBuilderService {
         sb.append("  <cbc:UUID>").append(tddUuid).append("</cbc:UUID>\n");
         sb.append("  <cbc:IssueDate>").append(tddIssueDate).append("</cbc:IssueDate>\n");
         sb.append("  <cbc:IssueTime>").append(tddIssueTime).append("</cbc:IssueTime>\n");
-        sb.append("  <pxs:DocumentTypeCode>").append(DOCTYPE_SUBMIT).append("</pxs:DocumentTypeCode>\n");
+        sb.append("  <pxs:DocumentTypeCode>").append(documentTypeCode).append("</pxs:DocumentTypeCode>\n");
         sb.append("  <pxs:DocumentScope>D</pxs:DocumentScope>\n");
         sb.append("  <pxs:ReporterRole>").append(reporterRole).append("</pxs:ReporterRole>\n");
 
@@ -140,7 +155,7 @@ public class TddBuilderService {
         sb.append("  <pxs:ReportersRepresentative>\n");
         sb.append("    <cac:PartyIdentification>\n");
         sb.append("      <cbc:ID schemeID=\"").append(REPORTERS_REP_SCHEME).append("\">")
-                .append(REPORTERS_REP_ID)
+                .append(peppolProperties.getMlsValue())
                 .append("</cbc:ID>\n");
         sb.append("    </cac:PartyIdentification>\n");
         sb.append("  </pxs:ReportersRepresentative>\n");

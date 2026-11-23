@@ -2,6 +2,8 @@ package com.baramej.fawtara.entity;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.DynamicUpdate;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -13,6 +15,7 @@ import java.util.List;
  */
 @Entity
 @Table(name = "invoices")
+@DynamicUpdate
 @Data
 @Builder
 @NoArgsConstructor
@@ -364,13 +367,48 @@ public class Invoice {
     @Column(name = "status", nullable = false)
     private String status;
 
-    /** OTA clearance ID (filled after OTA clears the invoice) */
-    @Column(name = "clearance_id")
-    private String clearanceId;
-
     /** Error detail if processing failed */
     @Column(name = "error_detail", columnDefinition = "TEXT")
     private String errorDetail;
+
+    // ── Phase 1: split outcome model ──────────────────────────────
+
+    /** C2 → C3 invoice exchange outcome — see domain.DeliveryStatus */
+    @Column(name = "delivery_status", nullable = false)
+    @Builder.Default
+    private String deliveryStatus = "PENDING";
+
+    /** C2 → C5 TDD exchange outcome — see domain.TaxStatus */
+    @Column(name = "tax_status", nullable = false)
+    @Builder.Default
+    private String taxStatus = "PENDING";
+
+    /** Client-supplied Idempotency-Key header (unique per client) */
+    @Column(name = "idempotency_key")
+    private String idempotencyKey;
+
+    /** Routing decision (Phase 2): DOMESTIC_PEPPOL, B2C, NON_PEPPOL_BUYER, EXPORT… */
+    @Column(name = "routing_scenario")
+    private String routingScenario;
+
+    /** Receiver participant actually used in the SBDH (buyer PID or substitute 0248:99777…) */
+    @Column(name = "receiver_participant_id")
+    private String receiverParticipantId;
+
+    /** Invoice this one replaces (corrected resubmission) */
+    @Column(name = "previous_invoice_uuid")
+    private String previousInvoiceUuid;
+
+    /** Duplicate guard — false releases (seller, number, type, env) for resubmission */
+    @Column(name = "dup_guard", nullable = false)
+    @Builder.Default
+    private Boolean dupGuard = true;
+
+    @Column(name = "transmitted_at")
+    private LocalDateTime transmittedAt;
+
+    @Column(name = "completed_at")
+    private LocalDateTime completedAt;
 
     // ── MinIO file keys (filled after C2 stores files) ────────────
 
@@ -428,6 +466,9 @@ public class Invoice {
         if (currencyCode == null) currencyCode = "OMR";
         if (source == null) source = "API";
         if (environment == null) environment = "PRODUCTION";
+        if (deliveryStatus == null) deliveryStatus = "PENDING";
+        if (taxStatus == null) taxStatus = "PENDING";
+        if (dupGuard == null) dupGuard = true;
     }
 
     @PreUpdate

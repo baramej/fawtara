@@ -51,6 +51,7 @@ public class OdooWebhookService {
     private final ObjectMapper objectMapper;
     private final InvoiceRepository invoiceRepository;
     private final InvoiceLineRepository invoiceLineRepository;
+    private final com.baramej.fawtara.service.InvoiceTimelineService timelineService;
 
     private volatile HttpClient httpClient;
 
@@ -75,22 +76,24 @@ public class OdooWebhookService {
      * overriding status / error / clearance with the values given
      * (the caller's transaction may not have committed them yet).
      */
+    /**
+     * Push the current committed state of an invoice to Odoo.
+     * Status/error arguments are kept for backward compatibility and only
+     * override the snapshot when given (clearanceId is ignored — no clearance in Oman).
+     */
     public void pushStatusUpdate(String invoiceUuid,
                                  String status,
                                  String errorDetail,
-                                 String clearanceId) {
+                                 String ignoredClearanceId) {
         if (!properties.isEnabled()) return;
         try {
             invoiceRepository.findByInvoiceUuid(invoiceUuid).ifPresentOrElse(inv -> {
                 if (status != null) inv.setStatus(status);
                 if (errorDetail != null) inv.setErrorDetail(errorDetail);
-                if (clearanceId != null) inv.setClearanceId(clearanceId);
-                pushInvoice(inv, invoiceLineRepository
-                        .findByInvoiceUuidOrderByLineIdAsc(invoiceUuid));
+                pushInvoice(inv, invoiceLineRepository.findByInvoiceUuidOrderByLineIdAsc(invoiceUuid));
             }, () -> log.warn("Odoo webhook — invoice not found: {}", invoiceUuid));
         } catch (Exception e) {
-            log.warn("Odoo webhook failed — uuid: {}, error: {}",
-                    invoiceUuid, e.getMessage());
+            log.warn("Odoo webhook failed — uuid: {}, error: {}", invoiceUuid, e.getMessage());
         }
     }
 
@@ -147,8 +150,20 @@ public class OdooWebhookService {
         invoice.put("amountDueForPayment", num(inv.getAmountDueForPayment()));
 
         invoice.put("status", inv.getStatus());
+        invoice.put("deliveryStatus", inv.getDeliveryStatus());
+        invoice.put("taxStatus", inv.getTaxStatus());
+        invoice.put("routingScenario", inv.getRoutingScenario());
+        invoice.put("receiverParticipantId", inv.getReceiverParticipantId());
+        invoice.put("previousInvoiceUuid", inv.getPreviousInvoiceUuid());
+        invoice.put("transmittedAt", str(inv.getTransmittedAt()));
+        invoice.put("completedAt", str(inv.getCompletedAt()));
+        invoice.put("updatedAt", str(inv.getUpdatedAt()));
+        invoice.put("syncVersion", inv.getUpdatedAt() == null ? 0L
+                : inv.getUpdatedAt().toInstant(java.time.ZoneOffset.UTC).toEpochMilli());
         invoice.put("errorDetail", inv.getErrorDetail());
-        invoice.put("clearanceId", inv.getClearanceId());
+        invoice.put("findings", timelineService.findings(inv.getInvoiceUuid()));
+        invoice.put("transmissions", timelineService.transmissions(inv.getInvoiceUuid()));
+        invoice.put("events", timelineService.events(inv.getInvoiceUuid()));
         invoice.put("createdAt", str(inv.getCreatedAt()));
 
         List<Map<String, Object>> lineList = new ArrayList<>();
@@ -176,7 +191,9 @@ public class OdooWebhookService {
         payload.put("invoiceUuid", inv.getInvoiceUuid());
         payload.put("status", inv.getStatus());
         payload.put("errorDetail", inv.getErrorDetail() != null ? inv.getErrorDetail() : "");
-        payload.put("clearanceId", inv.getClearanceId() != null ? inv.getClearanceId() : "");
+        payload.put("deliveryStatus", inv.getDeliveryStatus());
+        payload.put("taxStatus", inv.getTaxStatus());
+        payload.put("payloadVersion", 2);
         // full snapshot
         payload.put("invoice", invoice);
         return payload;
@@ -207,15 +224,18 @@ public class OdooWebhookService {
     }
 
     private void sendWithRetry(String uuid, String status, String body, int attempt) {
-        HttpRequest request = HttpRequest.newBuilder()
+        HttpRequest.Builder rb = HttpRequest.newBuilder()
                 .uri(URI.create(properties.getUrl() + "/fawtara/webhook/invoice-status"))
                 .header("Content-Type", "application/json")
                 .header("X-Fawtara-Webhook-Key", properties.getApiKey())
                 .POST(HttpRequest.BodyPublishers.ofString(body))
-                .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                .build();
+                .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()));
+        if (properties.getDatabase() != null && !properties.getDatabase().isBlank()) {
+            rb.header("X-Odoo-Database", properties.getDatabase());
+        }
+        HttpRequest request = rb.build();
 
-        long delay = RETRY_DELAYS_SECONDS[attempt];
+        long delay = attempt == 0 ? RETRY_DELAYS_SECONDS[0] : 0;
         CompletableFuture
                 .runAsync(() -> { }, CompletableFuture.delayedExecutor(delay, TimeUnit.SECONDS))
                 .thenCompose(v -> client().sendAsync(request, HttpResponse.BodyHandlers.ofString()))
@@ -230,13 +250,33 @@ public class OdooWebhookService {
                     // 4xx (bad key / bad payload) will not fix itself — don't retry
                     boolean retryable = err != null || resp.statusCode() >= 500;
                     if (retryable && attempt + 1 < RETRY_DELAYS_SECONDS.length) {
-                        log.warn("Odoo webhook attempt {} failed — uuid: {}, {} — retrying",
+                        log.warn("Odoo webhook attempt {} failed — uuid: {}, {} — retrying with fresh snapshot",
                                 attempt + 1, uuid, why);
-                        sendWithRetry(uuid, status, body, attempt + 1);
+                        retryFresh(uuid, attempt + 1);
                     } else {
                         log.warn("Odoo webhook gave up — uuid: {}, status: {}, {}",
                                 uuid, status, why);
                     }
                 });
+    }
+
+    /** Rebuild the payload from the CURRENT DB state, so a retry never pushes stale data. */
+    private void retryFresh(String uuid, int attempt) {
+        CompletableFuture.runAsync(() -> {
+            try {
+                invoiceRepository.findByInvoiceUuid(uuid).ifPresent(inv -> {
+                    try {
+                        Map<String, Object> payload = buildPayload(inv,
+                                invoiceLineRepository.findByInvoiceUuidOrderByLineIdAsc(uuid));
+                        sendWithRetry(uuid, String.valueOf(payload.get("status")),
+                                objectMapper.writeValueAsString(payload), attempt);
+                    } catch (Exception e) {
+                        log.warn("Odoo webhook retry build failed — uuid: {}, {}", uuid, e.getMessage());
+                    }
+                });
+            } catch (Exception e) {
+                log.warn("Odoo webhook retry failed — uuid: {}, {}", uuid, e.getMessage());
+            }
+        }, CompletableFuture.delayedExecutor(RETRY_DELAYS_SECONDS[attempt], TimeUnit.SECONDS));
     }
 }

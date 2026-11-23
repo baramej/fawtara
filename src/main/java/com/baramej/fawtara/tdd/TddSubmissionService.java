@@ -43,13 +43,8 @@ public class TddSubmissionService {
 
     private static final PeppolIdentifierFactory IDF = PeppolIdentifierFactory.INSTANCE;
 
-    private static final String AP_SCHEME  = "0248";
-    private static final String AP_VALUE   = "POM001182";
-    private static final String AP_SEAT_ID = "POM001182";
-    private static final String MLS_VALUE  = "001182";
-
-    private static final String C5_SCHEME = "0242";
-    private static final String C5_VALUE  = "000006-TESTBED.3001";
+    private final com.baramej.fawtara.config.PeppolProperties props;
+    private final com.baramej.fawtara.peppol.PeppolNetwork network;
 
     private static final String PROCESS_TAX    = "urn:peppol:taxreporting";
     private static final String PROCESS_SCHEME = "cenbii-procid-ubl";
@@ -62,8 +57,8 @@ public class TddSubmissionService {
     public boolean sendTddToTaxAuthority(String tddXml, String tddInstanceId) throws Exception {
         org.apache.xml.security.Init.init();
 
-        IParticipantIdentifier apPid = IDF.createParticipantIdentifierWithDefaultScheme(AP_SCHEME + ":" + AP_VALUE);
-        IParticipantIdentifier c5Pid = IDF.createParticipantIdentifierWithDefaultScheme(C5_SCHEME + ":" + C5_VALUE);
+        IParticipantIdentifier apPid = IDF.createParticipantIdentifierWithDefaultScheme(props.getApParticipantId());
+        IParticipantIdentifier c5Pid = IDF.createParticipantIdentifierWithDefaultScheme(props.getC5Participant());
 
         if (apPid == null || c5Pid == null) {
             log.error("Failed to create participant identifiers — apPid: {}, c5Pid: {}", apPid, c5Pid);
@@ -74,7 +69,6 @@ public class TddSubmissionService {
         dbf.setNamespaceAware(true);
         DocumentBuilder db = dbf.newDocumentBuilder();
 
-        KeyStore trustStore = buildSmpTrustStore();
 
         Document tddDoc = db.parse(new ByteArrayInputStream(tddXml.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
         Element tddElement = tddDoc.getDocumentElement();
@@ -93,12 +87,11 @@ public class TddSubmissionService {
         tddSBDH.setInstanceIdentifier(tddInstanceId != null ? tddInstanceId : UUID.randomUUID().toString());
         tddSBDH.setCountryC1("OM");
         tddSBDH.setMLSToScheme("0242");
-        tddSBDH.setMLSToValue("0242:" + MLS_VALUE);
+        tddSBDH.setMLSToValue("0242:" + props.getMlsValue());
         tddSBDH.setCreationDateAndTime(XMLOffsetDateTime.of(OffsetDateTime.now()));
         tddSBDH.setBusinessMessageNoClone(tddElement);
 
-        SMPClientReadOnly smpC5 = new SMPClientReadOnly(PeppolNaptrURLProvider.INSTANCE, c5Pid, ESML.DIGIT_TEST);
-        smpC5.setTrustStore(trustStore);
+        SMPClientReadOnly smpC5 = network.smpClient(c5Pid);
 
         // ── Diagnostic logging ────────────────────────────────────
         log.info("TDD SEND — senderPid: {}::{}", apPid.getScheme(), apPid.getValue());
@@ -106,9 +99,9 @@ public class TddSubmissionService {
         log.info("TDD SEND — instanceId (SBDH): {}", tddInstanceId);
         log.info("TDD SEND — docType: {}", "busdox-docid-qns::urn:peppol:schema:om-taxdata:1.0::TaxData##urn:peppol:taxdata:om-1::1.0");
         log.info("TDD SEND — process: {}::{}", PROCESS_SCHEME, PROCESS_TAX);
-        log.info("TDD SEND — MLSToScheme: 0242, MLSToValue: 0242:{}", MLS_VALUE);
+        log.info("TDD SEND — MLSToScheme: 0242, MLSToValue: 0242:{}", props.getMlsValue());
         log.info("TDD SEND — standard: urn:peppol:schema:om-taxdata:1.0, typeVersion: 1.0, type: TaxData");
-        log.info("TDD XML being sent:\n{}", tddXml);
+        log.debug("TDD XML being sent:\n{}", tddXml);
         // ─────────────────────────────────────────────────────────
 
         EAS4UserMessageSendResult tddResult;
@@ -118,9 +111,9 @@ public class TddSubmissionService {
                     .payloadAndMetadata(tddSBDH)
                     .receiverParticipantID(c5Pid)
                     .smpClient(smpC5)
-                    .senderPartyID(AP_SEAT_ID)
+                    .senderPartyID(props.getApSeatId())
                     .countryC1("OM")
-                    .checkReceiverAPCertificate(false)
+                    .checkReceiverAPCertificate(props.isCheckReceiverApCertificate())
                     .signalMsgConsumer(
                             (Ebms3SignalMessage sig, IAS4IncomingMessageMetadata meta, IAS4IncomingMessageState state) -> {
                                 if (sig.getError() != null && !sig.getError().isEmpty()) {
@@ -150,13 +143,4 @@ public class TddSubmissionService {
         return tddResult.isSuccess();
     }
 
-    private KeyStore buildSmpTrustStore() throws Exception {
-        KeyStore ks = KeyStore.getInstance("PKCS12");
-        ks.load(null, null);
-        int i = 0;
-        for (X509Certificate cert : PeppolTrustedCA.peppolTestSMP().getAllTrustedAPCertificates().getAllTrustedCACertificates()) {
-            ks.setCertificateEntry("smp-ca-" + (i++), cert);
-        }
-        return ks;
-    }
 }

@@ -86,7 +86,6 @@ public class NotificationService {
         vals.put("invoice_uuid", invoice.getInvoiceUuid());
         vals.put("invoice_uuid_v5", invoice.getInvoiceUuidV5());
         vals.put("invoice_number", invoice.getInvoiceNumber());
-        vals.put("clearance_id", invoice.getClearanceId());
         vals.put("company_vatin", invoice.getCompanyVatin());
 
         // Status

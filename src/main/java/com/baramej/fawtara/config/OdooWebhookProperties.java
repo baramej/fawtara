@@ -12,4 +12,5 @@ public class OdooWebhookProperties {
     private String url;          // e.g. http://localhost:8069
     private String apiKey;       // secret shared between Spring Boot and Odoo
     private int timeoutSeconds = 10;
+    private String database;     // Odoo DB name — sent as X-Odoo-Database header
 }

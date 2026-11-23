@@ -63,4 +63,8 @@ public class Client {
 
     @Column(name = "notes")
     private String notes;
+
+    /** TDD ReceivingParty (C6) for this taxpayer — null = environment default */
+    @Column(name = "tax_authority_id")
+    private String taxAuthorityId;
 }

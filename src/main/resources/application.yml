@@ -16,10 +16,10 @@ spring:
   jpa:
     hibernate:
       ddl-auto: validate        # Flyway will creates the tables and hibernate just validates
-    show-sql: true
+    show-sql: false
     properties:
       hibernate:
-        format_sql: true
+        format_sql: false
 
   # ── Flyway (database migrations) ─────
   flyway:
@@ -56,22 +56,48 @@ fawtara:
       webhook:
         enabled: true
         url: http://localhost:8019
+        database: ${ODOO_DB:fawtaratest}
         api-key: fawtara-webhook-secret-2026
         timeout-seconds: 10
   peppol:
-    ap-participant-id: "0248:POM001182"
+    mode: TESTBED                       # TESTBED | PREPROD | PRODUCTION
     ap-seat-id: "POM001182"
     mls-value: "001182"
+    ap-participant-id: "0248:POM001182"
     ap-endpoint-url: "https://anointer-wanted-yo-yo.ngrok-free.dev/as4"
-    use-testbed: true   # true = testbed SML, false = production SML
-    mock-clearance: true
+    smp-registration-url: "https://test-smp-ext-api.taxoman.gov.om/v1/secure/smp/wrapper"
+    # Tax reporting
+    c5-participant: "0242:000006-TESTBED.3001"
+    tax-authority-id: "000006-TESTBED.3001"
+    tdd-reporting-party: "POM001182"
+    # MLS
+    mls-endpoint-override: "https://phase4-controller.testbed.peppol.org/rcv1"   # empty = SMP lookup
+    mls-timeout-minutes: 20
+    # Testbed helpers
+    use-testbed: true
     testbed-receiver-scheme: "9922"
     testbed-receiver-value: "OPTBCNTRLP1007"
-    # OTA SMP registration endpoint
-    smp-registration-url: "https://test-smp-ext-api.taxoman.gov.om/v1/secure/smp/wrapper"
+    mock-clearance: true
+    check-receiver-ap-certificate: false
+  outbox:
+    poll-ms: 500
+    batch-size: 100
+    max-attempts: 20
+  pipeline:
+    prepare:
+      attempts: 4          # 1 try + 3 retries (10s, 30s, 90s)
+      delay-ms: 10000
+    transmit:
+      attempts: 6          # 1 try + 5 retries (30s, 1m, 2m, 4m, 8m)
+      delay-ms: 30000
 
 server:
   port: 8081
+
+logging:
+  level:
+    org.hibernate.SQL: WARN
+    org.hibernate.orm.jdbc.bind: WARN
 
 management:
   endpoints:
