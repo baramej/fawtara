@@ -54,6 +54,14 @@ public class ReceivedSnapshotService {
         m.put("businessStatus", d.getBusinessStatus());
         m.put("businessReasonCode", d.getBusinessReasonCode());
         m.put("businessNote", d.getBusinessNote());
+        m.put("source", d.getSource());
+        m.put("isImport", Boolean.TRUE.equals(d.getIsImport()));
+        m.put("importType", d.getImportType());
+        m.put("importStatus", d.getImportStatus());
+        m.put("sbNumber", d.getSbNumber());
+        m.put("sbUuidV5", d.getSbUuidV5());
+        m.put("sbTaxAmount", d.getSbTaxAmount());
+        m.put("sbTotalInclTax", d.getSbTotalInclTax());
         m.put("receivedAt", s(d.getReceivedAt()));
         m.put("updatedAt", s(d.getUpdatedAt()));
         m.put("syncVersion", d.getUpdatedAt() == null ? 0 : d.getUpdatedAt().toInstant(ZoneOffset.UTC).toEpochMilli());
@@ -119,6 +127,8 @@ public class ReceivedSnapshotService {
         m.put("taxStatus", d.getTaxStatus());
         m.put("businessStatus", d.getBusinessStatus());
         m.put("receivedAt", s(d.getReceivedAt()));
+        m.put("isImport", Boolean.TRUE.equals(d.getIsImport()));
+        m.put("importStatus", d.getImportStatus());
         return m;
     }
 

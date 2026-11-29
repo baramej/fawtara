@@ -104,6 +104,7 @@ public class ReceivedController {
     @GetMapping("/{uuid}/xml")
     public ResponseEntity<byte[]> xml(@PathVariable String uuid, HttpServletRequest req) throws Exception {
         ReceivedDocument d = own(req, uuid);
+        if (d.getPayloadKey() == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not available yet");
         byte[] bytes = minioService.download(d.getPayloadKey(), minioProperties.getBucketXml());
         return file(bytes, MediaType.APPLICATION_XML, fileName(d) + ".xml");
     }

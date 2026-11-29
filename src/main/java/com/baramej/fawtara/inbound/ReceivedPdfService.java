@@ -49,6 +49,14 @@ public class ReceivedPdfService {
             }
         }
 
+        if (d.getOriginalAttachmentKey() != null) {          // manual import: the supplier's own PDF
+            return minioService.download(d.getOriginalAttachmentKey(), minioProperties.getBucketXml());
+        }
+        if (d.getPayloadKey() == null) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.NOT_FOUND, "Document not available yet");
+        }
+
         // 2. Render from the UBL
         Invoice inv = extractor.extractForTdd(root);
         inv.setInvoiceUuid(d.getReceivedUuid());

@@ -82,6 +82,22 @@ public class ReceivedDocument {
     @Column(name = "delivery_ref")          private String deliveryRef;
     @Column(name = "last_push_error", columnDefinition = "TEXT") private String lastPushError;
 
+    // ── Imports (Step 4.4) ──
+    @Column(name = "source", nullable = false)
+    @Builder.Default private String source = "PEPPOL";
+    @Column(name = "is_import", nullable = false)
+    @Builder.Default private Boolean isImport = false;
+    @Column(name = "import_type")        private String importType;
+    @Column(name = "import_status")      private String importStatus;
+    @Column(name = "import_details", columnDefinition = "TEXT") private String importDetails;
+    @Column(name = "sb_number")          private String sbNumber;
+    @Column(name = "sb_uuid_v5")         private String sbUuidV5;
+    @Column(name = "sb_payload_key")     private String sbPayloadKey;
+    @Column(name = "sb_tax_amount", precision = 18, scale = 3)     private BigDecimal sbTaxAmount;
+    @Column(name = "sb_total_incl_tax", precision = 18, scale = 3) private BigDecimal sbTotalInclTax;
+    @Column(name = "tdd_revision")       private String tddRevision;
+    @Column(name = "original_attachment_key") private String originalAttachmentKey;
+
     @Column(name = "error_detail", columnDefinition = "TEXT") private String errorDetail;
     @Column(name = "received_at", nullable = false) private LocalDateTime receivedAt;
     @Column(name = "created_at", nullable = false)  private LocalDateTime createdAt;

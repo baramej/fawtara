@@ -114,6 +114,13 @@ fawtara:
     retry-seconds: 30,60,120,300,600
     odoo-path: /fawtara/webhook/received
     include-xml: true
+  imports:
+    report-tdd: true
+    reporter-role: "02"
+    lenient-foreign-validation: true
+    foreign-by-country: false
+    number-prefix: IMP
+    credit-prefix: IMPC
 
 server:
   port: 8081

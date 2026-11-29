@@ -71,6 +71,14 @@ public class Client {
     @Column(name = "inbound_webhook_url")
     private String inboundWebhookUrl;
 
+    // ── Phase 4.4 — buyer data for self-billed import documents (IBR-019 / IBR-153) ──
+    @Column(name = "address_street")            private String addressStreet;
+    @Column(name = "address_additional_street") private String addressAdditionalStreet;
+    @Column(name = "address_city")              private String addressCity;
+    @Column(name = "address_postal_zone")       private String addressPostalZone;
+    @Column(name = "address_line")              private String addressLine;
+    @Column(name = "importer_customs_id")       private String importerCustomsId;
+
     /** HMAC secret for X-Fawtara-Signature (encrypted at rest in Phase 6/11) */
     @Column(name = "inbound_webhook_secret")
     private String inboundWebhookSecret;

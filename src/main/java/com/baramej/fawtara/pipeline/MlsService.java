@@ -133,6 +133,9 @@ public class MlsService {
             receivedRepository.findByReceivedUuid(rUuid).ifPresent(rd -> {
                 if ("TDD".equals(orig.getDocKind())) {
                     rd.setTaxStatus(mls.responseCode());
+                    if (Boolean.TRUE.equals(rd.getIsImport())) {
+                        rd.setImportStatus("RE".equals(mls.responseCode()) ? "ACTION_REQUIRED" : "REPORTED");
+                    }
                     receivedRepository.save(rd);
                 }
             });

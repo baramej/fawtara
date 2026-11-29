@@ -45,4 +45,9 @@ public interface ReceivedDocumentRepository extends JpaRepository<ReceivedDocume
 
     @Query("SELECT d FROM ReceivedDocument d WHERE (:c IS NULL OR d.clientId = :c) ORDER BY d.receivedAt DESC")
     Page<ReceivedDocument> adminSearch(@Param("c") String clientId, Pageable pageable);
+
+    @Query(value = "SELECT nextval('import_sb_seq')", nativeQuery = true)
+    long nextImportSeq();
+
+    Optional<ReceivedDocument> findFirstByClientIdAndSbNumber(String clientId, String sbNumber);
 }

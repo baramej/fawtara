@@ -194,10 +194,13 @@ public class TddBuilderService {
                     .append("</cbc:AdditionalAccountID>\n");
         }
         sb.append("        <cac:Party>\n");
-        sb.append("          <cac:PartyTaxScheme>\n");
-        sb.append("            <cbc:CompanyID>").append(escapeXml(invoice.getSellerVatin())).append("</cbc:CompanyID>\n");
-        sb.append("            <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>\n");
-        sb.append("          </cac:PartyTaxScheme>\n");
+        // Seller VATIN omitted for imports / PM self-invoice (ibr-tdd-42) — never emit an empty CompanyID
+        if (invoice.getSellerVatin() != null && !invoice.getSellerVatin().isBlank()) {
+            sb.append("          <cac:PartyTaxScheme>\n");
+            sb.append("            <cbc:CompanyID>").append(escapeXml(invoice.getSellerVatin())).append("</cbc:CompanyID>\n");
+            sb.append("            <cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme>\n");
+            sb.append("          </cac:PartyTaxScheme>\n");
+        }
         sb.append("          <cac:PartyLegalEntity>\n");
         sb.append("            <cbc:RegistrationName>").append(escapeXml(invoice.getSellerName())).append("</cbc:RegistrationName>\n");
         sb.append("          </cac:PartyLegalEntity>\n");
