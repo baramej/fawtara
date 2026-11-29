@@ -1,56 +1,23 @@
 package com.baramej.fawtara.controller;
 
-import com.baramej.fawtara.smp.SmpRegistrationClient;
+import com.baramej.fawtara.security.AdminGuard;
+import com.baramej.fawtara.smp.ParticipantRegistrationService;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
-import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
-import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Schedulers;
 
-import java.util.Map;
-
+/** Our own Access Point on the OTA SMP — admin only. Client registrations live in ClientController. */
 @RestController
 @RequestMapping("/api/v1/smp")
 @RequiredArgsConstructor
-@Slf4j
 public class SmpController {
 
-    private final SmpRegistrationClient smpClient;
+    private final ParticipantRegistrationService registrationService;
 
+    /** Register our MLS receiving capability under 0242:{mls-value} (SA §5.1.1). */
     @PostMapping("/register/ap")
-    public Mono<ResponseEntity<Map<String, String>>> registerAp() {
-        return Mono.fromCallable(() -> {
-            smpClient.registerAp();
-            return ResponseEntity.ok(Map.of(
-                    "status", "registered",
-                    "participantId", "0242:POM001182",
-                    "docTypes", "Invoice, CreditNote, MLS"
-            ));
-        }).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    @PostMapping("/register/{vatin}")
-    public Mono<ResponseEntity<Map<String, String>>> register(
-            @PathVariable String vatin) {
-        return Mono.fromCallable(() -> {
-            smpClient.registerParticipant(vatin);
-            return ResponseEntity.ok(Map.of(
-                    "status", "registered",
-                    "participantId", "0230:" + vatin
-            ));
-        }).subscribeOn(Schedulers.boundedElastic());
-    }
-
-    @DeleteMapping("/deregister/{vatin}")
-    public Mono<ResponseEntity<Map<String, String>>> deregister(
-            @PathVariable String vatin) {
-        return Mono.fromCallable(() -> {
-            smpClient.deregisterParticipant(vatin);
-            return ResponseEntity.ok(Map.of(
-                    "status", "deregistered",
-                    "participantId", "0230:" + vatin
-            ));
-        }).subscribeOn(Schedulers.boundedElastic());
+    public ParticipantRegistrationService.Result registerAp(HttpServletRequest req) {
+        var admin = AdminGuard.requireAdmin(req);
+        return registrationService.registerAp(admin.getClientId());
     }
 }

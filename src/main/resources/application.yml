@@ -100,9 +100,18 @@ fawtara:
     transmit:
       attempts: 6          # 1 try + 5 retries (30s, 1m, 2m, 4m, 8m)
       delay-ms: 30000
+  sla:
+    register-working-days: 3
+    deregister-working-days: 1
+    warn-hours-before: 24
+    holidays:
+      - 2026-11-25
+      - 2026-11-26
 
 server:
   port: 8081
+  error:
+    include-message: always
 
 logging:
   level:

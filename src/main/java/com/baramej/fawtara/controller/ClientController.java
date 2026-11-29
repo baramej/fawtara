@@ -3,7 +3,6 @@ package com.baramej.fawtara.controller;
 import com.baramej.fawtara.entity.Client;
 import com.baramej.fawtara.repository.ClientRepository;
 import com.baramej.fawtara.security.ApiKeyService;
-import com.baramej.fawtara.smp.SmpRegistrationClient;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -25,7 +24,8 @@ public class ClientController {
 
     private final ClientRepository clientRepository;
     private final ApiKeyService apiKeyService;
-    private final SmpRegistrationClient smpClient;
+    private final com.baramej.fawtara.smp.ParticipantRegistrationService registrationService;
+
 
     // ── List all clients (Admin only) ─────────────────────────
     @GetMapping
@@ -66,7 +66,7 @@ public class ClientController {
         }
 
         String clientId = UUID.randomUUID().toString();
-        String scheme   = body.getOrDefault("participantScheme", "0230");
+        String scheme   = "0248";   // Oman VAT registrants (SA §10.3.1)
 
         Client client = new Client();
         client.setClientId(clientId);
@@ -79,6 +79,7 @@ public class ClientController {
         client.setContactEmail(body.get("contactEmail"));
         client.setContactPhone(body.get("contactPhone"));
         client.setContactName(body.get("contactName"));
+        client.setTaxAuthorityId(body.get("taxAuthorityId"));
         client.setStatus("ACTIVE");
         client.setOnboardedBy(getAdminClientId(req));
         clientRepository.save(client);
@@ -123,62 +124,62 @@ public class ClientController {
         if (body.containsKey("contactName"))   client.setContactName(body.get("contactName"));
         if (body.containsKey("notes"))         client.setNotes(body.get("notes"));
         if (body.containsKey("status"))        client.setStatus(body.get("status"));
+        if (body.containsKey("taxAuthorityId")) client.setTaxAuthorityId(body.get("taxAuthorityId"));
 
         return clientRepository.save(client);
     }
 
     // ── Register client on Peppol SMP ─────────────────────────
+    // ── SMP: register / update receiving capabilities ─────────
+    // body: {"documentTypes": ["INVOICE","CREDIT_NOTE","SB_INVOICE","SB_CREDIT_NOTE"]}
+    // INVOICE + CREDIT_NOTE are always included (mandatory).
     @PostMapping("/{clientId}/smp/register")
-    public ResponseEntity<Map<String, Object>> registerSmp(
+    public com.baramej.fawtara.smp.ParticipantRegistrationService.Result registerSmp(
             @PathVariable String clientId,
+            @RequestBody(required = false) Map<String, List<String>> body,
             HttpServletRequest req) {
         requireAdmin(req);
-        Client client = clientRepository.findByClientId(clientId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Client not found"));
-
-        try {
-            smpClient.registerParticipant(client.getVatin());
-            client.setSmpRegistered(true);
-            client.setSmpRegisteredAt(LocalDateTime.now());
-            clientRepository.save(client);
-            log.info("SMP registered — clientId: {}, vatin: {}",
-                    clientId, client.getVatin());
-            return ResponseEntity.ok(Map.of(
-                    "status", "registered",
-                    "participantId", client.getParticipantId(),
-                    "smpRegisteredAt", client.getSmpRegisteredAt().toString()
-            ));
-        } catch (Exception e) {
-            log.error("SMP registration failed — clientId: {}, error: {}",
-                    clientId, e.getMessage());
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "SMP registration failed: " + e.getMessage());
+        List<com.baramej.fawtara.domain.SmpDocumentType> docs = new java.util.ArrayList<>();
+        if (body != null && body.get("documentTypes") != null) {
+            for (String d : body.get("documentTypes")) {
+                try {
+                    docs.add(com.baramej.fawtara.domain.SmpDocumentType.valueOf(d.trim().toUpperCase()));
+                } catch (IllegalArgumentException e) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown document type: " + d);
+                }
+            }
         }
+        return registrationService.register(clientId, docs, getAdminClientId(req));
     }
 
-    // ── Deregister client from Peppol SMP ─────────────────────
-    @DeleteMapping("/{clientId}/smp/deregister")
-    public ResponseEntity<Map<String, String>> deregisterSmp(
-            @PathVariable String clientId,
-            HttpServletRequest req) {
+    // ── SMP: current registrations ─────────────────────────────
+    @GetMapping("/{clientId}/smp")
+    public List<com.baramej.fawtara.entity.ClientSmpRegistration> smpRegistrations(
+            @PathVariable String clientId, HttpServletRequest req) {
         requireAdmin(req);
-        Client client = clientRepository.findByClientId(clientId)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND, "Client not found"));
+        return registrationService.registrations(clientId);
+    }
 
+    // ── SMP: remove one optional capability (SB_INVOICE / SB_CREDIT_NOTE) ─
+    @DeleteMapping("/{clientId}/smp/document-types/{documentType}")
+    public com.baramej.fawtara.smp.ParticipantRegistrationService.Result removeDocumentType(
+            @PathVariable String clientId, @PathVariable String documentType, HttpServletRequest req) {
+        requireAdmin(req);
+        com.baramej.fawtara.domain.SmpDocumentType doc;
         try {
-            smpClient.deregisterParticipant(client.getVatin());
-            client.setSmpRegistered(false);
-            clientRepository.save(client);
-            return ResponseEntity.ok(Map.of(
-                    "status", "deregistered",
-                    "participantId", client.getParticipantId()
-            ));
-        } catch (Exception e) {
-            throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
-                    "SMP deregistration failed: " + e.getMessage());
+            doc = com.baramej.fawtara.domain.SmpDocumentType.valueOf(documentType.toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown document type: " + documentType);
         }
+        return registrationService.removeDocumentType(clientId, doc, getAdminClientId(req));
+    }
+
+    // ── SMP: deregister participant (relationship ended / SP switch) ─
+    @DeleteMapping("/{clientId}/smp/deregister")
+    public com.baramej.fawtara.smp.ParticipantRegistrationService.Result deregisterSmp(
+            @PathVariable String clientId, HttpServletRequest req) {
+        requireAdmin(req);
+        return registrationService.deregister(clientId, getAdminClientId(req));
     }
 
     // ── Rotate API key ─────────────────────────────────────────
