@@ -101,6 +101,21 @@ public class MinioService {
                 .build());
         return objectKey;
     }
+    /** {prefix}/{vatin}/{yyyy}/{MM}/{name} in the XML bucket — used for received documents. */
+    public String uploadObject(String prefix, String companyVatin, String name,
+                               byte[] content, String contentType) throws Exception {
+        java.time.LocalDate now = java.time.LocalDate.now();
+        String objectKey = String.format("%s/%s/%d/%02d/%s", prefix,
+                companyVatin == null ? "unknown" : companyVatin,
+                now.getYear(), now.getMonthValue(), name);
+        minioClient.putObject(PutObjectArgs.builder()
+                .bucket(properties.getBucketXml())
+                .object(objectKey)
+                .stream(new ByteArrayInputStream(content), content.length, -1)
+                .contentType(contentType)
+                .build());
+        return objectKey;
+    }
     public String uploadSignedXml(
             String companyVatin,
             String invoiceUuid,

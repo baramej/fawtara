@@ -78,9 +78,6 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
      * statusReasonCode — "SV" (Syntax Violation, from XSD schema check) or
      *                     "BV" (Business rule Violation, from Schematron)
      */
-    private record MlsError(String ruleId, String message, String statusReasonCode) {}
-    private static final java.util.concurrent.ExecutorService TDD_EXECUTOR =
-            java.util.concurrent.Executors.newFixedThreadPool(2);
 
     @Override
     public void handleIncomingSBD(
@@ -154,136 +151,28 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
         log.info("Resolved MLS destination — participantId: {}, spid (EndpointID): {}, toPartyID: {}",
                 mlsDest.participantId(), mlsDest.spid(), senderApCn);
 
-        // ── Only validate Invoice / CreditNote documents ──────────────────────
-        boolean isInvoice    = docTypeId.contains("Invoice");
-        boolean isCreditNote = docTypeId.contains("CreditNote");
-        boolean isSelfBilling = docTypeId.contains("selfbilling-1@om-1");
-
-        if (!isInvoice && !isCreditNote) {
-            log.info("Non-invoice document received — messageId: {}. Receipt sent automatically.", messageId);
+        // ── Invoice / Credit Note for one of our clients → store first, process async ──
+        boolean isBusinessDoc = docTypeId.contains("Invoice") || docTypeId.contains("CreditNote");
+        if (!isBusinessDoc) {
+            log.info("Unsupported document type {} — receipt only, messageId: {}", docTypeId, messageId);
             return;
         }
-
-        // ── Extract business document element from SBDH ───────────────────────
         Element businessDoc = aPeppolSBD.getBusinessMessage();
         if (businessDoc == null) {
-            log.warn("No business message found in SBD — messageId: {}", messageId);
-            return;
+            throw new IllegalStateException("No business message in SBD — messageId " + messageId);
         }
 
-        // ── Schematron validation ─────────────────────────────────────────────
-        IValidationExecutorSet<IValidationSourceXML> ves;
-        if (isSelfBilling) {
-            ves = isCreditNote ? SB_CREDIT_NOTE_VES : SB_INVOICE_VES;
-        } else {
-            ves = isCreditNote ? CREDIT_NOTE_VES : INVOICE_VES;
-        }
-        log.info("Selected VES for docType '{}' — isSelfBilling: {}, isCreditNote: {}",
-                docTypeId, isSelfBilling, isCreditNote);
-        List<MlsError> errors = new ArrayList<>();
+        // Throws on DB/MinIO failure → phase4 returns an AS4 error → sender retries (nothing lost)
+        String receivedUuid = SpringContextHolder.getBean(com.baramej.fawtara.inbound.InboundService.class)
+                .receive(new com.baramej.fawtara.inbound.InboundService.Incoming(
+                        messageId, instanceId, senderId, receiverId,
+                        aPeppolSBD.getReceiverScheme(), aPeppolSBD.getReceiverValue(),
+                        docTypeId, senderApCn, senderApCert,
+                        mlsDest.scheme(), mlsDest.participantId(), mlsDest.spid(),
+                        aSBDBytes, businessDoc));
 
-        if (ves != null) {
-            IValidationSourceXML source = ValidationSourceXML.create(messageId, businessDoc);
-            ValidationResultList results = ValidationExecutionManager.executeValidation(
-                    IValidityDeterminator.createDefault(), ves, source);
-
-            log.info("Validation executed for docType '{}' — VES returned {} result set(s)",
-                    docTypeId, results.size());
-
-            // resultIndex distinguishes WHICH executor produced each error.
-            // Index 0 is the XSD schema check (syntax) — errors here have no
-            // Schematron rule ID and are reported as StatusReasonCode "SV".
-            // Index 1+ are Schematron artifacts (business rules) — reported as "BV".
-            int resultIndex = 0;
-            for (ValidationResult result : results) {
-
-                int errorCountInResult = 0;
-                for (com.helger.diagnostics.error.IError error : result.getErrorList()) {
-                    if (error.getErrorLevel().isGE(com.helger.diagnostics.error.level.EErrorLevel.ERROR)) {
-                        errorCountInResult++;
-                    }
-                }
-                log.info("Result[{}] — errors(>=ERROR): {}", resultIndex, errorCountInResult);
-
-                for (com.helger.diagnostics.error.IError error : result.getErrorList()) {
-                    if (error.getErrorLevel().isGE(com.helger.diagnostics.error.level.EErrorLevel.ERROR)) {
-                        String ruleId = error.getErrorID() != null ? error.getErrorID() : "UNKNOWN";
-                        String msg    = error.getErrorText(Locale.ENGLISH);
-
-                        String location   = "NO_LOCATION";
-                        String resourceId = null;
-                        String field      = null;
-                        int line = -1;
-                        int col  = -1;
-                        if (error.getErrorLocation() != null) {
-                            location   = error.getErrorLocation().getAsString();
-                            resourceId = error.getErrorLocation().getResourceID();
-                            line       = error.getErrorLocation().getLineNumber();
-                            col        = error.getErrorLocation().getColumnNumber();
-                        }
-
-                        // ── Classify: XSD/syntax error vs Schematron/business rule error ──
-                        // Two independent signals, both must agree with "it's the schema
-                        // stage" for SV — resultIndex 0 is the schema executor in this VES,
-                        // and raw XSD/SAX errors never carry a real Schematron rule ID.
-                        boolean isSyntaxError = (resultIndex == 0)
-                                || "UNKNOWN".equals(ruleId)
-                                || msg.startsWith("[SAX]");
-                        String statusReasonCode = isSyntaxError ? "SV" : "BV";
-
-                        log.warn("Schematron ERROR — result[{}], rule: {}, location: {}, resourceId: {}, field: {}, line: {}, col: {}, statusReasonCode: {}, msg: {}",
-                                resultIndex, ruleId, location, resourceId, field, line, col, statusReasonCode, msg);
-
-                        errors.add(new MlsError(ruleId, msg, statusReasonCode));
-                    }
-                }
-                resultIndex++;
-            }
-
-            // ── Diagnostic only — does NOT change what gets sent in the MLS.
-            // Shows exact-duplicate (ruleId + message) pairs so you can see how much
-            // of the total count is repeated identical violations. ──────────────────
-            Map<String, Integer> dupCounts = new LinkedHashMap<>();
-            for (MlsError e : errors) {
-                String key = e.ruleId() + " :: " + e.message();
-                dupCounts.merge(key, 1, Integer::sum);
-            }
-            for (Map.Entry<String, Integer> entry : dupCounts.entrySet()) {
-                if (entry.getValue() > 1) {
-                    log.warn("DUPLICATE VIOLATION — occurs {} times across result sets: {}",
-                            entry.getValue(), entry.getKey());
-                }
-            }
-
-            long svCount = errors.stream().filter(e -> "SV".equals(e.statusReasonCode())).count();
-            long bvCount = errors.stream().filter(e -> "BV".equals(e.statusReasonCode())).count();
-            log.info("Distinct (ruleId+message) violations: {}, total raw error lines: {} (SV: {}, BV: {})",
-                    dupCounts.size(), errors.size(), svCount, bvCount);
-
-        } else {
-            log.warn("No validation executor set found for docType: {}", docTypeId);
-        }
-
-        log.info("Schematron validation summary — total errors: {}", errors.size());
-
-
-        if (errors.isEmpty()) {
-            log.info("Received document VALID — messageId: {}. Sending positive MLS (AB).", messageId);
-            sendMls(aPeppolSBD, instanceId, true, null, senderApCn, senderApCert, mlsDest);
-
-            final Element businessDocFinal = businessDoc;
-            final boolean isCreditNoteFinal = isCreditNote;
-            final boolean isSelfBillingFinal = isSelfBilling;
-            final String messageIdFinal = messageId;
-            TDD_EXECUTOR.submit(() ->
-                    submitTddForReceivedInvoice(businessDocFinal, aSBDBytes, isCreditNoteFinal, isSelfBillingFinal, messageIdFinal));
-
-        } else {
-            log.warn("Received document INVALID — {} error(s). Sending negative MLS (RE).", errors.size());
-            sendMls(aPeppolSBD, instanceId, false, errors, senderApCn, senderApCert, mlsDest);
-        }
-
-        log.info("AS4 message processed — messageId: {}. Receipt sent automatically by phase4.", messageId);
+        log.info("AS4 document accepted — messageId: {}, receivedUuid: {}. MLS follows after validation & delivery.",
+                messageId, receivedUuid);
     }
 
     /**
@@ -296,44 +185,7 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
      *   2. Fall back: derive from SBDH sender (aPeppolSBD sender scheme/value) + cert CN SPID
      */
 
-    private void submitTddForReceivedInvoice(Element invoiceRoot, byte[] aSBDBytes,
-                                             boolean isCreditNote, boolean isSelfBilling, String messageId) {
-        try {
-            ReceivedInvoiceExtractor extractor = SpringContextHolder.getBean(ReceivedInvoiceExtractor.class);
-            TddBuilderService tddBuilder = SpringContextHolder.getBean(TddBuilderService.class);
-            TddSubmissionService tddSubmission = SpringContextHolder.getBean(TddSubmissionService.class);
 
-            com.baramej.fawtara.entity.Invoice invoice = extractor.extractForTdd(invoiceRoot);
-            String typeCode;
-            if (isCreditNote) {
-                typeCode = isSelfBilling ? "261" : "381";
-            } else {
-                typeCode = isSelfBilling ? "389" : invoice.getInvoiceTypeCode(); // 389 = Self-Billing Invoice
-            }
-            invoice.setInvoiceTypeCode(typeCode);
-
-            javax.xml.transform.TransformerFactory tf = javax.xml.transform.TransformerFactory.newInstance();
-            java.io.StringWriter sw = new java.io.StringWriter();
-            tf.newTransformer().transform(
-                    new javax.xml.transform.dom.DOMSource(invoiceRoot),
-                    new javax.xml.transform.stream.StreamResult(sw));
-            String invoiceXml = sw.toString();
-
-            TddBuilderService.TddResult tddResult = tddBuilder.buildTdd(
-                    invoice,
-                    invoice.getInvoiceUuidV5(),
-                    invoiceXml,
-                    SpringContextHolder.getBean(com.baramej.fawtara.config.PeppolProperties.class).getTaxAuthorityId(),
-                    TddBuilderService.REPORTER_ROLE_RECEIVER,
-                    isSelfBilling);
-
-            boolean sent = tddSubmission.sendTddToTaxAuthority(tddResult.tddXml(), tddResult.tddUuid());
-            log.info("TDD submission for received invoice — messageId: {}, tddUuid: {}, success: {}",
-                    messageId, tddResult.tddUuid(), sent);
-        } catch (Exception e) {
-            log.error("Failed to build/submit TDD for received invoice — messageId: {}", messageId, e);
-        }
-    }
 
     private MlsDestination resolveMlsDestination(StandardBusinessDocument aSBD,
                                                  PeppolSBDHData aPeppolSBD,
@@ -380,131 +232,7 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
                 fallbackSchemeCode + ":" + fallbackSpid, fallbackSchemeCode, fallbackPid);
     }
 
-    private void sendMls(PeppolSBDHData aPeppolSBD,
-                         String instanceId,
-                         boolean accepted,
-                         List<MlsError> errors,
-                         String toPartyId,
-                         X509Certificate senderApCert,
-                         MlsDestination mlsDest) {
-        try {
-            String ourScheme = aPeppolSBD.getReceiverScheme();
-            String ourValue  = aPeppolSBD.getReceiverValue().toUpperCase();
 
-            log.info("MLS sender (us): {}:{}", ourScheme, ourValue);
-            log.info("MLS receiver (MLS_TO): participantId={}, spid={}", mlsDest.participantId(), mlsDest.spid());
-            log.info("toPartyID (AS4 envelope): {}, cert present: {}", toPartyId, senderApCert != null);
-
-            IParticipantIdentifier senderPid   = IDF.createParticipantIdentifier(ourScheme, ourValue);
-            // receiverPid comes from MLS_TO — this is what determines the SBDH sender/receiver
-            // of the MLS message, NOT the original SBDH sender.
-            IParticipantIdentifier receiverPid = mlsDest.pid();
-
-            if (senderPid == null || receiverPid == null) {
-                log.error("Failed to create participant identifiers — senderPid: {}, receiverPid: {}",
-                        senderPid, receiverPid);
-                return;
-            }
-
-            // ── Derive our own AP CN (fromPartyID) from our keystore cert ─────
-            IAS4CryptoFactory cryptoFactory = SpringContextHolder.getBean(IAS4CryptoFactory.class);
-            String ourApCn = "POM001182";
-            try {
-                java.security.KeyStore ks = cryptoFactory.getKeyStore();
-                if (ks != null) {
-                    String alias = cryptoFactory.getKeyAlias();
-                    X509Certificate ourCert = (X509Certificate) ks.getCertificate(alias);
-                    if (ourCert != null) {
-                        String dn = ourCert.getSubjectX500Principal().getName();
-                        for (String part : dn.split(",")) {
-                            part = part.trim();
-                            if (part.startsWith("CN=")) {
-                                ourApCn = part.substring(3).trim();
-                                break;
-                            }
-                        }
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("Could not extract own AP CN from keystore — using fallback '{}'", ourApCn, e);
-            }
-            log.info("Our AP CN (fromPartyID / senderPartyID): {}", ourApCn);
-
-            // ourSpis: 6-digit Main ID from our cert CN  e.g. "001182"
-            // theirSpis: full SPID from MLS_TO           e.g. "000005-TESTBED.3001"
-            String ourSpis   = extractSpisFromApCn(ourApCn);
-            String theirSpis = mlsDest.spid();
-            log.info("MLS XML EndpointIDs — SenderParty (us): {}, ReceiverParty (them): {}", ourSpis, theirSpis);
-
-            String responseCode = accepted ? "AB" : "RE";
-
-            String mlsXml = buildMlsXml(
-                    instanceId,
-                    ourSpis,          // SenderParty/EndpointID   schemeID="0242"
-                    theirSpis,        // ReceiverParty/EndpointID schemeID="0242"
-                    "0242",
-                    "0242",
-                    responseCode,
-                    errors
-            );
-
-            log.debug("Built MLS XML:\n{}", mlsXml);
-
-            byte[] mlsBytes = mlsXml.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-            com.baramej.fawtara.config.PeppolProperties peppolProps =
-                    SpringContextHolder.getBean(com.baramej.fawtara.config.PeppolProperties.class);
-            String override = peppolProps.getMlsEndpointOverride();
-            boolean useOverride = override != null && !override.isBlank();
-
-            javax.xml.parsers.DocumentBuilderFactory dbf =
-                    javax.xml.parsers.DocumentBuilderFactory.newInstance();
-            dbf.setNamespaceAware(true);
-            org.w3c.dom.Element mlsElement = dbf.newDocumentBuilder()
-                    .parse(new ByteArrayInputStream(mlsBytes))
-                    .getDocumentElement();
-
-            log.info("Sending MLS ({}) — fromPartyID: {}, toPartyID: {}, endpoint: {}",
-                    responseCode, ourApCn, toPartyId, useOverride ? override : "SMP lookup");
-
-            var mlsBuilder = Phase4PeppolSender.builder()
-                    .cryptoFactory(cryptoFactory)
-                    .senderParticipantID(senderPid)
-                    .receiverParticipantID(receiverPid)   // ← MLS_TO participant ID
-                    .documentTypeID(IDF.createDocumentTypeIdentifier(
-                            "busdox-docid-qns",
-                            "urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2" +
-                                    "::ApplicationResponse##urn:peppol:edec:mls:1.0::2.1"))
-                    .processID(IDF.createProcessIdentifier(
-                            "cenbii-procid-ubl",
-                            "urn:peppol:edec:mls"))
-                    .senderPartyID(ourApCn)
-                    .fromPartyIDType("urn:fdc:peppol.eu:2017:identifiers:ap")
-                    .toPartyIDType("urn:fdc:peppol.eu:2017:identifiers:ap")
-                    .toPartyID(toPartyId)
-                    .sbdhType("ApplicationResponse")
-                    .sbdhTypeVersion("2.1")
-                    .sbdhStandard("urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2")
-                    .sbdhInstanceIdentifier(UUID.randomUUID().toString())
-                    .countryC1("OM")
-                    .payload(mlsElement)
-                    .checkReceiverAPCertificate(peppolProps.isCheckReceiverApCertificate());
-
-            if (useOverride) {
-                mlsBuilder.receiverEndpointDetails(senderApCert, override);
-            } else {
-                mlsBuilder.smpClient(SpringContextHolder
-                        .getBean(com.baramej.fawtara.peppol.PeppolNetwork.class)
-                        .smpClient(receiverPid));
-            }
-
-            EAS4UserMessageSendResult result = mlsBuilder.sendMessageAndCheckForReceipt();
-
-            log.info("MLS transmission result: {}", result);
-
-        } catch (Exception e) {
-            log.error("Failed to send MLS response", e);
-        }
-    }
 
     /** Extracts the 6-digit Main ID from a Peppol Seat ID / cert CN, e.g. "POM001182" → "001182". */
     private String extractSpisFromApCn(String apCn) {
@@ -520,82 +248,9 @@ public class As4IncomingHandler implements IPhase4PeppolIncomingSBDHandlerSPI {
      * Each error carries its own StatusReasonCode ("SV" for XSD/syntax errors,
      * "BV" for Schematron/business rule errors) instead of a single hardcoded value.
      */
-    private String buildMlsXml(String instanceId,
-                               String senderEndpointId,
-                               String receiverEndpointId,
-                               String senderSchemeId,
-                               String receiverSchemeId,
-                               String responseCode,
-                               List<MlsError> errors) {
-        OffsetDateTime now = OffsetDateTime.now();
-        String issueDate = now.toLocalDate().toString();
-        String issueTime = String.format("%02d:%02d:%02dZ", now.getHour(), now.getMinute(), now.getSecond());
 
-        StringBuilder sb = new StringBuilder();
-        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
-        sb.append("<ubl:ApplicationResponse\n");
-        sb.append("  xmlns:ubl=\"urn:oasis:names:specification:ubl:schema:xsd:ApplicationResponse-2\"\n");
-        sb.append("  xmlns:cbc=\"urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2\"\n");
-        sb.append("  xmlns:cac=\"urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2\">\n");
-        sb.append("  <cbc:CustomizationID>urn:peppol:edec:mls:1.0</cbc:CustomizationID>\n");
-        sb.append("  <cbc:ProfileID>urn:peppol:edec:mls</cbc:ProfileID>\n");
-        sb.append("  <cbc:ID>").append(UUID.randomUUID()).append("</cbc:ID>\n");
-        sb.append("  <cbc:IssueDate>").append(issueDate).append("</cbc:IssueDate>\n");
-        sb.append("  <cbc:IssueTime>").append(issueTime).append("</cbc:IssueTime>\n");
 
-        sb.append("  <cac:SenderParty>\n");
-        sb.append("    <cbc:EndpointID schemeID=\"").append(escapeXml(senderSchemeId)).append("\">")
-                .append(escapeXml(senderEndpointId)).append("</cbc:EndpointID>\n");
-        sb.append("  </cac:SenderParty>\n");
 
-        sb.append("  <cac:ReceiverParty>\n");
-        sb.append("    <cbc:EndpointID schemeID=\"").append(escapeXml(receiverSchemeId)).append("\">")
-                .append(escapeXml(receiverEndpointId)).append("</cbc:EndpointID>\n");
-        sb.append("  </cac:ReceiverParty>\n");
-
-        sb.append("  <cac:DocumentResponse>\n");
-        sb.append("    <cac:Response>\n");
-        sb.append("      <cbc:ResponseCode>").append(responseCode).append("</cbc:ResponseCode>\n");
-        if ("RE".equals(responseCode)) {
-            sb.append("      <cbc:Description>Rejected due to validation errors</cbc:Description>\n");
-        }
-        sb.append("    </cac:Response>\n");
-
-        sb.append("    <cac:DocumentReference>\n");
-        sb.append("      <cbc:ID>").append(escapeXml(instanceId)).append("</cbc:ID>\n");
-        sb.append("    </cac:DocumentReference>\n");
-
-        if ("RE".equals(responseCode) && errors != null && !errors.isEmpty()) {
-            for (MlsError error : errors) {
-                sb.append("    <cac:LineResponse>\n");
-                sb.append("      <cac:LineReference>\n");
-                sb.append("        <cbc:LineID>NA</cbc:LineID>\n");
-                sb.append("      </cac:LineReference>\n");
-                sb.append("      <cac:Response>\n");
-                sb.append("        <cbc:Description>[").append(escapeXml(error.ruleId())).append("] ")
-                        .append(escapeXml(error.message())).append("</cbc:Description>\n");
-                sb.append("        <cac:Status>\n");
-                sb.append("          <cbc:StatusReasonCode>").append(escapeXml(error.statusReasonCode()))
-                        .append("</cbc:StatusReasonCode>\n");
-                sb.append("        </cac:Status>\n");
-                sb.append("      </cac:Response>\n");
-                sb.append("    </cac:LineResponse>\n");
-            }
-        }
-
-        sb.append("  </cac:DocumentResponse>\n");
-        sb.append("</ubl:ApplicationResponse>\n");
-        return sb.toString();
-    }
-
-    private String escapeXml(String v) {
-        if (v == null) return "";
-        return v.replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-                .replace("\"", "&quot;")
-                .replace("'", "&apos;");
-    }
 
     @Override
     public void processAS4ResponseMessage(

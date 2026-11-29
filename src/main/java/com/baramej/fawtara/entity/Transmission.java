@@ -17,6 +17,7 @@ public class Transmission {
     private String transmissionId;
 
     @Column(name = "invoice_uuid")   private String invoiceUuid;
+    @Column(name = "received_uuid") private String receivedUuid;
     @Column(name = "client_id")      private String clientId;
     @Column(name = "environment")    private String environment;
     @Column(name = "direction", nullable = false) private String direction;

@@ -87,6 +87,7 @@ fawtara:
     lookup-cache-minutes: 60
     lookup-negative-cache-minutes: 10
     testbed-force-c3: false
+    accept-unknown-receivers: true     # Testbed only — false in production
   validation:
     mode: BLOCKING
   outbox:
@@ -107,6 +108,12 @@ fawtara:
     holidays:
       - 2026-11-25
       - 2026-11-26
+  inbound:
+    confirm-wait-minutes: 30
+    pull-confirm-minutes: 0
+    retry-seconds: 30,60,120,300,600
+    odoo-path: /fawtara/webhook/received
+    include-xml: true
 
 server:
   port: 8081

@@ -55,6 +55,9 @@ public class PeppolProperties {
     private long lookupNegativeCacheMinutes = 10;
     /** Testbed only: also send TDD-only scenarios (B2C…) to the Testbed C3 */
     private boolean testbedForceC3 = false;
+    // ── Inbound (C3) ──────────────────────────────────────────────
+    /** Accept documents for receivers that are not our active clients (Testbed reception tests) */
+    private boolean acceptUnknownReceivers = false;
     private String testbedReceiverScheme = "9922";
     private String testbedReceiverValue = "OPTBCNTRLP1007";
     /** Sandbox only — no AS4 at all, MLS AB simulated */

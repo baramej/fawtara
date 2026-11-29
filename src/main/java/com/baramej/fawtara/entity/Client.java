@@ -64,6 +64,17 @@ public class Client {
     @Column(name = "notes")
     private String notes;
 
+    /** Phase 4.2 — how received invoices reach this client: API (pull) / WEBHOOK / ODOO */
+    @Column(name = "inbound_delivery_mode", nullable = false)
+    private String inboundDeliveryMode = "API";
+
+    @Column(name = "inbound_webhook_url")
+    private String inboundWebhookUrl;
+
+    /** HMAC secret for X-Fawtara-Signature (encrypted at rest in Phase 6/11) */
+    @Column(name = "inbound_webhook_secret")
+    private String inboundWebhookSecret;
+
     /** TDD ReceivingParty (C6) for this taxpayer — null = environment default */
     @Column(name = "tax_authority_id")
     private String taxAuthorityId;

@@ -50,6 +50,9 @@ public class MlsService {
     private final TransactionTemplate transactionTemplate;
     private final MinioService minioService;
     private final OdooWebhookService odooWebhookService;
+    private final com.baramej.fawtara.repository.ReceivedDocumentRepository receivedRepository;
+    private final com.baramej.fawtara.inbound.ReceivedPushService receivedPush;
+
 
     /**
      * @param root            ApplicationResponse element
@@ -84,6 +87,7 @@ public class MlsService {
         transmissionRepository.save(Transmission.builder()
                 .transmissionId(inboundId)
                 .invoiceUuid(invoiceUuid)
+                .receivedUuid(origOpt.map(Transmission::getReceivedUuid).orElse(null))
                 .clientId(origOpt.map(Transmission::getClientId).orElse(null))
                 .environment(origOpt.map(Transmission::getEnvironment).orElse(null))
                 .direction(Direction.INBOUND.name())
@@ -119,6 +123,24 @@ public class MlsService {
         orig.setMlsReceivedAt(LocalDateTime.now());
         orig.setCounterpartAp(senderAp);
         transmissionRepository.save(orig);
+
+        // MLS for a transmission that belongs to a RECEIVED document (our role-02 TDD)
+        if (orig.getReceivedUuid() != null) {
+            String rUuid = orig.getReceivedUuid();
+            if ("RE".equals(mls.responseCode())) {
+                lifecycle.replaceFindings(rUuid, FindingEnums.Source.MLS_C5, toFindings(mls, orig.getTransmissionId()));
+            }
+            receivedRepository.findByReceivedUuid(rUuid).ifPresent(rd -> {
+                if ("TDD".equals(orig.getDocKind())) {
+                    rd.setTaxStatus(mls.responseCode());
+                    receivedRepository.save(rd);
+                }
+            });
+            lifecycle.note(rUuid, "TDD_MLS", "mls:" + senderAp, "C5 MLS " + mls.responseCode()
+                    + " for role-02 TDD " + orig.getTransmissionId());
+            receivedPush.notifyUpdated(rUuid, "received.tax_status");
+            return;
+        }
 
         boolean isTdd = DocKind.TDD.name().equals(orig.getDocKind());
         String code = mls.responseCode();
