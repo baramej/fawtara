@@ -114,10 +114,12 @@ public class OperatorActionService {
                                             String source, String actor) {
         String[] prevStatus = new String[1];
         Boolean[] prevGuard = new Boolean[1];
+        String[] prevEnv = new String[1];
         boolean[] disregard = new boolean[1];
         apply(uuid, Action.CORRECT_AND_RESEND, actor, (inv, p) -> {
             prevStatus[0] = inv.getStatus();
             prevGuard[0] = inv.getDupGuard();
+            prevEnv[0] = inv.getEnvironment();
             disregard[0] = p.needsDisregard();
             inv.setStatus("SUPERSEDED");
             inv.setDupGuard(false);
@@ -126,7 +128,7 @@ public class OperatorActionService {
 
         InvoiceResponse resp;
         try {
-            resp = invoiceService.acceptSync(request, client, source, null);
+            resp = invoiceService.acceptSync(request, client, source, prevEnv[0], null);
         } catch (RuntimeException e) {
             transactionTemplate.executeWithoutResult(tx -> invoiceRepository.lockByInvoiceUuid(uuid).ifPresent(inv -> {
                 inv.setStatus(prevStatus[0]);

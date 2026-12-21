@@ -50,9 +50,9 @@ public class PipelineListeners {
             containerFactory = "pipelineListenerFactory")
 
     public void onSubmitted(@Payload String invoiceUuid) throws Exception {
-        prepareService.prepare(invoiceUuid.trim());
-        // invoices.submitted → prepare
-        if (guard.blocked(invoiceUuid, "prepare", false)) return;
+        String uuid = invoiceUuid.trim();
+        if (guard.blocked(uuid, "prepare", false)) return;
+        prepareService.prepare(uuid);
     }
 
     // ── 2. Invoice → C3 ───────────────────────────────────────────
@@ -67,9 +67,9 @@ public class PipelineListeners {
             groupId = "fawtara-transmit-invoice",
             containerFactory = "pipelineListenerFactory")
     public void onTransmitInvoice(@Payload String invoiceUuid) throws Exception {
-        transmissionService.transmitInvoice(invoiceUuid.trim());
-        // invoices.transmit.invoice → C3
-        if (guard.blocked(invoiceUuid, "transmit", false)) return;
+        String uuid = invoiceUuid.trim();
+        if (guard.blocked(uuid, "transmit", false)) return;
+        transmissionService.transmitInvoice(uuid);
     }
 
     // ── 3. TDD → C5 ───────────────────────────────────────────────
@@ -86,8 +86,8 @@ public class PipelineListeners {
     public void onTransmitTdd(@Payload String invoiceUuid) throws Exception {
         String[] p = invoiceUuid.trim().split("\\|");
         TddType type = p.length > 1 ? TddType.valueOf(p[1]) : TddType.S;
+        if (guard.blocked(p[0], "tdd", type == TddType.D)) return;
         transmissionService.transmitTdd(p[0], type);
-
     }
 
     // ── Dead letters (all three topics) ───────────────────────────
@@ -115,7 +115,5 @@ public class PipelineListeners {
         } catch (Exception e) {
             log.error("DLT handling failed for invoice {} — needs manual attention", uuid, e);
         }
-        // invoices.transmit.tdd ("uuid|S|R|D") → C5
-        if (guard.blocked(invoiceUuid, "tdd", "D".equals(tddType))) return;
     }
 }

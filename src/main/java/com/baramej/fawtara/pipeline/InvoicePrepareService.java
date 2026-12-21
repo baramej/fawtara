@@ -65,7 +65,11 @@ public class InvoicePrepareService {
             return;
         }
 
-        lifecycle.transition(invoiceUuid, InvoiceStatus.PROCESSING, "pipeline", null);
+        Invoice moved = lifecycle.transition(invoiceUuid, InvoiceStatus.PROCESSING, "pipeline", null);
+        if (com.baramej.fawtara.service.InvoiceStateMachine.isOperatorLocked(moved.getStatus())) {
+            log.info("Prepare stopped — invoice {} is {}", invoiceUuid, moved.getStatus());
+            return;
+        }
         invoice.setStatus(InvoiceStatus.PROCESSING.name());
 
         ProcessingContext ctx = ProcessingContext.builder()
@@ -146,7 +150,8 @@ public class InvoicePrepareService {
             if (!route.sendToC3()) {
                 fresh.setDeliveryStatus(com.baramej.fawtara.domain.DeliveryStatus.NOT_APPLICABLE.name());
             }
-            fresh.setStatus(InvoiceStatus.TRANSMITTING.name());
+            boolean locked = com.baramej.fawtara.service.InvoiceStateMachine.isOperatorLocked(fresh.getStatus());
+            if (!locked) fresh.setStatus(InvoiceStatus.TRANSMITTING.name());
             invoiceRepository.save(fresh);
 
             eventRepository.save(InvoiceEvent.builder()
@@ -155,6 +160,15 @@ public class InvoicePrepareService {
                     .actor("pipeline")
                     .detail(route.receiverParticipantId() + " — " + route.reason())
                     .build());
+
+            if (locked) {
+                eventRepository.save(InvoiceEvent.builder()
+                        .invoiceUuid(invoiceUuid).eventType("PREPARED_WHILE_LOCKED")
+                        .toStatus(fresh.getStatus()).actor("pipeline")
+                        .detail("prepared — nothing scheduled; Release will queue the transmissions")
+                        .build());
+                return;
+            }
 
             eventRepository.save(InvoiceEvent.builder()
                     .invoiceUuid(invoiceUuid).eventType("STATUS")

@@ -39,8 +39,12 @@ public class InvoiceLifecycleService {
         Invoice inv = load(invoiceUuid);
         String from = inv.getStatus();
         if (Objects.equals(from, to.name())) return inv;
+        if (InvoiceStateMachine.isOperatorLocked(from) && !InvoiceStateMachine.isOperatorLocked(to.name())) {
+            log.info("Invoice {} is {} — pipeline transition to {} ignored", invoiceUuid, from, to);
+            return inv;
+        }
 
-        inv.setStatus(to.name());
+        applyStatus(inv, to.name());
         if (InvoiceStatus.RELEASES_DUP_GUARD.contains(to)) inv.setDupGuard(false);
         if (to == InvoiceStatus.VALIDATION_FAILED || to == InvoiceStatus.FAILED) {
             inv.setErrorDetail(detail);
@@ -111,7 +115,8 @@ public class InvoiceLifecycleService {
 
         String from = inv.getStatus();
         if (overall != null && !overall.name().equals(from)) {
-            inv.setStatus(overall.name());
+            applyStatus(inv, overall.name());
+            if (!overall.name().equals(inv.getStatus())) return invoiceRepository.save(inv);  // operator-owned status kept
             if (overall == InvoiceStatus.COMPLETED) inv.setCompletedAt(LocalDateTime.now());
             event(inv.getInvoiceUuid(), "STATUS", from, overall.name(), actor, "derived");
         }

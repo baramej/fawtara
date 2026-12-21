@@ -229,7 +229,9 @@ public class TransmissionService {
                 .filter(x -> tddType == null
                         || tddType.name().equals(x.getTddType() == null ? "S" : x.getTddType()))
                 .reduce((a, b) -> b)
-                .map(x -> TxStatus.SENT.name().equals(x.getStatus()))
+                // For R / D: a transmission that already got its MLS does not block a new one
+                .map(x -> TxStatus.SENT.name().equals(x.getStatus())
+                        && (tddType == null || tddType == TddType.S || x.getMlsCode() == null))
                 .orElse(false);
         if (sent) log.info("{}{} for invoice {} already SENT — duplicate message ignored",
                 kind, tddType != null ? "(" + tddType + ")" : "", invoiceUuid);
