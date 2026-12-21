@@ -147,7 +147,7 @@ public class InvoiceController {
 
     // ── Submission channel / environment ──────────────────────
     private static final java.util.Set<String> ALLOWED_SOURCES =
-            java.util.Set.of("API", "PORTAL", "EXCEL");
+            java.util.Set.of("API", "PORTAL", "EXCEL", "ODOO");
 
     /** Odoo sends X-Fawtara-Source: PORTAL | EXCEL. Anything else is a direct API call. */
     private String resolveSource(HttpServletRequest httpRequest) {
