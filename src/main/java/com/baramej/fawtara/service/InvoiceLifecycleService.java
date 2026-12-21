@@ -30,6 +30,7 @@ public class InvoiceLifecycleService {
     private final InvoiceRepository invoiceRepository;
     private final InvoiceEventRepository eventRepository;
     private final InvoiceFindingRepository findingRepository;
+    private final InvoiceStateMachine stateMachine;
 
     // ── Overall lifecycle ─────────────────────────────────────────
 
@@ -50,6 +51,17 @@ public class InvoiceLifecycleService {
         event(invoiceUuid, "STATUS", from, to.name(), actor, detail);
         log.info("Invoice {} status {} → {}", invoiceUuid, from, to);
         return inv;
+    }
+
+    /** Every pipeline status change goes through here: operator-owned statuses are never overwritten. */
+    private void applyStatus(Invoice inv, String next) {
+        String current = inv.getStatus();
+        if (InvoiceStateMachine.isOperatorLocked(current) && !InvoiceStateMachine.isOperatorLocked(next)) {
+            log.info("Invoice {} is {} — pipeline status {} not applied", inv.getInvoiceUuid(), current, next);
+            return;
+        }
+        stateMachine.check(inv.getInvoiceUuid(), current, next);
+        inv.setStatus(next);
     }
 
     // ── Delivery / tax outcomes (derive overall status) ───────────

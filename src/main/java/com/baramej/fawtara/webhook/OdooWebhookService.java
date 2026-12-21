@@ -52,6 +52,8 @@ public class OdooWebhookService {
     private final InvoiceRepository invoiceRepository;
     private final InvoiceLineRepository invoiceLineRepository;
     private final com.baramej.fawtara.service.InvoiceTimelineService timelineService;
+    private final com.baramej.fawtara.service.InvoiceStateMachine stateMachine;
+
 
     private volatile HttpClient httpClient;
 
@@ -109,6 +111,11 @@ public class OdooWebhookService {
         invoice.put("companyVatin", inv.getCompanyVatin());
         invoice.put("environment", inv.getEnvironment());
         invoice.put("source", inv.getSource());
+        invoice.put("allowedActions", stateMachine.allowed(inv).stream().map(Enum::name).toList());
+        invoice.put("holdReason", inv.getHoldReason());
+        invoice.put("cancelReason", inv.getCancelReason());
+        invoice.put("supersededBy", inv.getSupersededBy());
+        invoice.put("previousInvoiceUuid", inv.getPreviousInvoiceUuid());
         invoice.put("invoiceTypeCode", inv.getInvoiceTypeCode());
         invoice.put("transactionType", inv.getTransactionType());
         invoice.put("issueDate", str(inv.getIssueDate()));

@@ -32,8 +32,11 @@ public class PipelineListeners {
     private final TransmissionService transmissionService;
     private final InvoiceLifecycleService lifecycle;
     private final OdooWebhookService odooWebhookService;
+    private final PipelineGuard guard;
+
 
     // ── 1. Prepare ────────────────────────────────────────────────
+
     @RetryableTopic(
             attempts = "${fawtara.pipeline.prepare.attempts:4}",
             backoff = @Backoff(delayExpression = "${fawtara.pipeline.prepare.delay-ms:10000}",
@@ -41,11 +44,15 @@ public class PipelineListeners {
             exclude = PermanentFailureException.class,
             kafkaTemplate = "kafkaTemplate",
             dltStrategy = DltStrategy.FAIL_ON_ERROR)
+
     @KafkaListener(topics = Topics.INVOICE_SUBMITTED,
             groupId = "fawtara-processor-group",
             containerFactory = "pipelineListenerFactory")
+
     public void onSubmitted(@Payload String invoiceUuid) throws Exception {
         prepareService.prepare(invoiceUuid.trim());
+        // invoices.submitted → prepare
+        if (guard.blocked(invoiceUuid, "prepare", false)) return;
     }
 
     // ── 2. Invoice → C3 ───────────────────────────────────────────
@@ -61,6 +68,8 @@ public class PipelineListeners {
             containerFactory = "pipelineListenerFactory")
     public void onTransmitInvoice(@Payload String invoiceUuid) throws Exception {
         transmissionService.transmitInvoice(invoiceUuid.trim());
+        // invoices.transmit.invoice → C3
+        if (guard.blocked(invoiceUuid, "transmit", false)) return;
     }
 
     // ── 3. TDD → C5 ───────────────────────────────────────────────
@@ -78,6 +87,7 @@ public class PipelineListeners {
         String[] p = invoiceUuid.trim().split("\\|");
         TddType type = p.length > 1 ? TddType.valueOf(p[1]) : TddType.S;
         transmissionService.transmitTdd(p[0], type);
+
     }
 
     // ── Dead letters (all three topics) ───────────────────────────
@@ -88,6 +98,7 @@ public class PipelineListeners {
         String[] parts = invoiceUuid.trim().split("\\|");
         String uuid = parts[0];
         TransmissionEnums.TddType tddType = parts.length > 1 ? TransmissionEnums.TddType.valueOf(parts[1]) : TransmissionEnums.TddType.S;
+
         String detail = error != null ? error : "unknown error";
         log.error("DLT — topic {}, invoice {}: {}", topic, uuid, detail);
         try {
@@ -104,5 +115,7 @@ public class PipelineListeners {
         } catch (Exception e) {
             log.error("DLT handling failed for invoice {} — needs manual attention", uuid, e);
         }
+        // invoices.transmit.tdd ("uuid|S|R|D") → C5
+        if (guard.blocked(invoiceUuid, "tdd", "D".equals(tddType))) return;
     }
 }

@@ -47,6 +47,8 @@ fawtara:
     secret-key: ${MINIO_SECRET_KEY:fawtara2026}
     bucket-xml: ${MINIO_BUCKET_XML:fawtara-invoices}
     bucket-qr: ${MINIO_BUCKET_QR:fawtara-qr}
+  state-machine:
+    enforce: false
   odoo:
       url: ${ODOO_URL:http://localhost:8019}
       database: ${ODOO_DB:testfawtara}

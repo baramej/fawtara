@@ -13,6 +13,8 @@ public interface TransmissionRepository extends JpaRepository<Transmission, Long
 
     List<Transmission> findByInvoiceUuidOrderByCreatedAtAsc(String invoiceUuid);
 
+    List<Transmission> findByInvoiceUuid(String invoiceUuid);
+
     Optional<Transmission> findFirstByInvoiceUuidAndDocKindAndDirectionOrderByCreatedAtDesc(
             String invoiceUuid, String docKind, String direction);
 

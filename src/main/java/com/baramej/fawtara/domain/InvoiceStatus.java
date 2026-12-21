@@ -16,7 +16,7 @@ public enum InvoiceStatus {
     FAILED,             // technical failure after retries
     ON_HOLD,
     CANCELLED,
-    SUPERSEDED;         // replaced by a corrected resubmission
+    SUPERSEDED;
 
     /** States in which nothing has reached the Peppol network yet. */
     public static final Set<InvoiceStatus> PRE_TRANSMISSION =

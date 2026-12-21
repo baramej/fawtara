@@ -383,6 +383,16 @@ public class Invoice {
     @Builder.Default
     private String taxStatus = "PENDING";
 
+    // ── Phase 5.1 — operator actions ──
+    @Column(name = "held_from_status") private String heldFromStatus;
+    @Column(name = "hold_reason", columnDefinition = "TEXT") private String holdReason;
+    @Column(name = "held_at")          private LocalDateTime heldAt;
+    @Column(name = "held_by")          private String heldBy;
+    @Column(name = "cancelled_at")     private LocalDateTime cancelledAt;
+    @Column(name = "cancel_reason", columnDefinition = "TEXT") private String cancelReason;
+    @Column(name = "superseded_by")    private String supersededBy;
+    @Column(name = "operator_retries") private Integer operatorRetries;
+
     /** Client-supplied Idempotency-Key header (unique per client) */
     @Column(name = "idempotency_key")
     private String idempotencyKey;
